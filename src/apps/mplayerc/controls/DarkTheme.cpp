@@ -1,4 +1,4 @@
-/*
+﻿/*
  * (C) 2026 see Authors.txt
  *
  * This file is part of MPC-BE.
@@ -445,18 +445,12 @@ namespace DarkTheme
 			::GetClientRect(hWnd, &rcClient);
 
 			HWND hHeader = reinterpret_cast<HWND>(::SendMessageW(hWnd, LVM_GETHEADER, 0, 0));
-			int headerH = 0;
-			if (hHeader) {
-				RECT rh;
-				::GetWindowRect(hHeader, &rh);
-				headerH = rh.bottom - rh.top;
-			}
 
-			RECT rcLast{}; rcLast.left = LVIR_BOUNDS;
-			::SendMessageW(hWnd, LVM_GETITEMRECT, count - 1, reinterpret_cast<LPARAM>(&rcLast));
-			const int gridBottom = (rcLast.bottom < rcClient.bottom) ? rcLast.bottom : rcClient.bottom;
 
-			HPEN pen = ::CreatePen(PS_SOLID, 1, GridlineColor());
+			// The same colour the visual style uses for the separator between columns (a thin white
+			// wash over the face), so every line of the grid looks alike.
+			const COLORREF clrGrid = Shade(FaceColor(), 33);
+			HPEN pen = ::CreatePen(PS_SOLID, 1, clrGrid);
 			HGDIOBJ oldPen = ::SelectObject(hdc, pen);
 
 			// Column geometry first: the grid must stop at the right edge of the LAST column. Header_GetItemRect
@@ -488,6 +482,14 @@ namespace DarkTheme
 			// horizontal line under each visible row, stopping at the last column. Running these out to the client
 			// edge ruled the empty trailing space to the right of the last column, which the header itself leaves
 			// blank - so the rows looked lined where the header was not.
+			//
+			// The vertical ones are the style's own: it draws a separator between the columns of a report list,
+			// a couple of pixels left of the column edge - not under the header divider, which is why the grid
+			// looked out of line (and why drawing ours at the edge as well made it a double line). So each row
+			// paints that strip out and puts the line back on the edge. The background it paints with is read
+			// from the row itself, so a selected or hot-tracked row keeps its own colour.
+			const int band = ::MulDiv(2, static_cast<int>(DpiForWindow(hWnd)), 96);
+			HBRUSH brGrid = ::CreateSolidBrush(clrGrid);
 			const int top = static_cast<int>(::SendMessageW(hWnd, LVM_GETTOPINDEX, 0, 0));
 			const int per = static_cast<int>(::SendMessageW(hWnd, LVM_GETCOUNTPERPAGE, 0, 0));
 			for (int i = top; i <= top + per && i < count; ++i) {
@@ -495,17 +497,34 @@ namespace DarkTheme
 				::SendMessageW(hWnd, LVM_GETITEMRECT, i, reinterpret_cast<LPARAM>(&r));
 				::MoveToEx(hdc, rcClient.left, r.bottom - 1, nullptr);
 				::LineTo(hdc, gridRight, r.bottom - 1);
-			}
 
-			// vertical line at each column's right edge, through the item rows only
-			for (int c = 0; c < cols; ++c) {
-				RECT hr{};
-				if (Header_GetItemRect(hHeader, c, &hr)) {
-					const int x = hdrOrg.x + hr.right - 1;
-					::MoveToEx(hdc, x, headerH, nullptr);
-					::LineTo(hdc, x, gridBottom);
+				if (r.bottom - 1 <= r.top) {
+					continue;
+				}
+				for (int c = 0; c < cols; ++c) {
+					RECT hr{};
+					if (!Header_GetItemRect(hHeader, c, &hr)) {
+						continue;
+					}
+					const int x = hdrOrg.x + hr.right - 1; // the pixel the header divider is drawn on
+					if (x <= rcClient.left || x >= rcClient.right) {
+						continue;
+					}
+					const int xSample = x - band - 1;
+					if (xSample > hdrOrg.x + hr.left) {
+						const COLORREF clrRow = ::GetPixel(hdc, xSample, r.top + 1);
+						if (clrRow != CLR_INVALID) {
+							RECT rcStrip = { x - band, r.top, x, r.bottom - 1 };
+							HBRUSH brRow = ::CreateSolidBrush(clrRow);
+							::FillRect(hdc, &rcStrip, brRow);
+							::DeleteObject(brRow);
+						}
+					}
+					RECT rcLine = { x, r.top, x + 1, r.bottom - 1 };
+					::FillRect(hdc, &rcLine, brGrid);
 				}
 			}
+			::DeleteObject(brGrid);
 
 			::SelectObject(hdc, oldPen);
 			::DeleteObject(pen);
@@ -563,6 +582,20 @@ namespace DarkTheme
 				if (HBRUSH hbr = OnCtlColor(pDC, CTLCOLOR_EDIT)) {
 					return reinterpret_cast<LRESULT>(hbr);
 				}
+			}
+			if (msg == LVM_SETEXTENDEDLISTVIEWSTYLE) {
+				// Whoever turns the native grid lines on, turns them on again: the pages set them while
+				// they build themselves and some of them do it more than once. Take the bit out of every
+				// request and remember that this list wants a grid, so ours is the only one drawn - the
+				// native one is a lighter line one pixel off ours, so both showed as a double line.
+				const DWORD mask = wParam ? static_cast<DWORD>(wParam) : 0xFFFFFFFFu;
+				DWORD values = static_cast<DWORD>(lParam);
+				if ((mask & LVS_EX_GRIDLINES) && (values & LVS_EX_GRIDLINES)) {
+					values &= ~LVS_EX_GRIDLINES;
+					SetWindowSubclass(hWnd, ListViewSubclassProc, kListViewSubclassId, 1);
+					::InvalidateRect(hWnd, nullptr, FALSE);
+				}
+				return DefSubclassProc(hWnd, msg, wParam, static_cast<LPARAM>(values));
 			}
 			if (msg == WM_PAINT) {
 				const LRESULT res = DefSubclassProc(hWnd, msg, wParam, lParam);
@@ -938,6 +971,9 @@ namespace DarkTheme
 		// left for it to draw light, so nothing can flash. (Mirrors Notepad++/darkmodelib.)
 		const UINT_PTR kOwnerBorderSubclassId = 13;
 		const UINT_PTR kComboBorderSubclassId = 12;
+		const UINT_PTR kListBoxSubclassId = 16;
+		// Painting of plain list rows; defined further down, used by the combo drop-down too.
+		LRESULT CALLBACK ListBoxSubclassProc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref);
 
 		enum { OB_CLIENTEDGE = 1, OB_STATICEDGE = 2, OB_WSBORDER = 4, OB_SSSUNKEN = 8 };
 
@@ -1034,7 +1070,11 @@ namespace DarkTheme
 						// our dark fill covers the light edge DarkMode_Explorer draws between the list and the
 						// scrollbar. Use the scrollbar's REAL rect from GetScrollBarInfo — the earlier
 						// band.right - sw guess was wrong after our custom WM_NCCALCSIZE, so it never covered it.
-						const int inner = 2 * SystemMetricsForDpi(SM_CXBORDER, dpi);
+						// Do not paint into the scrollbar at all. This used to overlap it by a pixel or two to
+						// cover a light seam the style drew between the control and the bar, but the bar does
+						// not always repaint over it - the arrow box at the end came out a pixel narrow until
+						// it did (#1299).
+						const int inner = 0;
 						if (st & WS_VSCROLL) {
 							SCROLLBARINFO sbi = { sizeof(sbi) };
 							if (::GetScrollBarInfo(h, OBJID_VSCROLL, &sbi) && !(sbi.rgstate[0] & STATE_SYSTEM_INVISIBLE)) {
@@ -1180,7 +1220,16 @@ namespace DarkTheme
 			COMBOBOXINFO cbi = { sizeof(cbi) };
 			if (::GetComboBoxInfo(hCombo, &cbi) && cbi.hwndList) {
 				if (pAllowDarkModeForWindow) { pAllowDarkModeForWindow(cbi.hwndList, true); }
-				::SetWindowTheme(cbi.hwndList, L"DarkMode_CFD", nullptr);
+				// The style gives the drop-down its dark scrollbar, which a long list needs - the font
+				// list on the OSD page is hundreds of entries - but it no longer draws the selected row
+				// on current Windows 11 builds (#1296). Dropping the style fixed the row and left a
+				// light scrollbar instead; keep the style and draw the rows ourselves, the way the plain
+				// list boxes are handled. A combo that owner-draws its items paints its own rows.
+				::SetWindowTheme(cbi.hwndList, L"DarkMode_Explorer", nullptr);
+				const LONG cbStyle = GetWindowLongW(hCombo, GWL_STYLE);
+				if (!(cbStyle & (CBS_OWNERDRAWFIXED | CBS_OWNERDRAWVARIABLE))) {
+					SetWindowSubclass(cbi.hwndList, ListBoxSubclassProc, kListBoxSubclassId, 0);
+				}
 			}
 		}
 
@@ -1442,6 +1491,169 @@ namespace DarkTheme
 			return DefSubclassProc(hWnd, msg, wParam, lParam);
 		}
 
+		// ---- Plain list boxes --------------------------------------------------------------------
+		// A list box that is not owner-drawn lets the visual style draw its selected row, and on current
+		// Windows 11 builds the dark style no longer provides it: the row comes out a solid white bar
+		// with the text lost in it, the same way combo drop-downs did (#1296). Dropping the style fixes
+		// the row but takes the dark scrollbar with it, and unlike a drop-down these lists do scroll, so
+		// that trade is not worth it. Instead the style stays (it still gives the scrollbar) and we draw
+		// the items ourselves, double-buffered so nothing flashes.
+
+		// Draws the whole client: background, every visible row, the selected one in the system
+		// highlight, and the focus rectangle. Used from WM_PAINT and from WM_PRINTCLIENT, which is
+		// how a combo drop-down gets its first paint.
+		void PaintListBoxClient(HWND h, HDC hdc) {
+			if (!hdc) {
+				return;
+			}
+			RECT rcClient;
+			::GetClientRect(h, &rcClient);
+			const int cw = rcClient.right - rcClient.left;
+			const int ch = rcClient.bottom - rcClient.top;
+
+			HDC mem = ::CreateCompatibleDC(hdc);
+			HBITMAP bmp = ::CreateCompatibleBitmap(hdc, cw, ch);
+			HGDIOBJ oldBmp = ::SelectObject(mem, bmp);
+
+			HBRUSH back = ::CreateSolidBrush(CtrlBackColor());
+			::FillRect(mem, &rcClient, back);
+			::DeleteObject(back);
+
+			const LONG style = ::GetWindowLongW(h, GWL_STYLE);
+			const bool disabled = (style & WS_DISABLED) != 0;
+			const bool multiSel = (style & (LBS_MULTIPLESEL | LBS_EXTENDEDSEL)) != 0;
+			const int  count    = static_cast<int>(::SendMessageW(h, LB_GETCOUNT, 0, 0));
+			const int  top      = static_cast<int>(::SendMessageW(h, LB_GETTOPINDEX, 0, 0));
+			const int  caret    = static_cast<int>(::SendMessageW(h, LB_GETCARETINDEX, 0, 0));
+			const int  curSel   = static_cast<int>(::SendMessageW(h, LB_GETCURSEL, 0, 0));
+			const bool focused  = (::GetFocus() == h);
+			const bool hideFocus = (::SendMessageW(h, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS) != 0;
+
+			HFONT hFont = reinterpret_cast<HFONT>(::SendMessageW(h, WM_GETFONT, 0, 0));
+			HGDIOBJ oldFont = hFont ? ::SelectObject(mem, hFont) : nullptr;
+			::SetBkMode(mem, TRANSPARENT);
+
+			const int pad = ::MulDiv(2, static_cast<int>(DpiForWindow(h)), 96);
+			const int hExtent = static_cast<int>(::SendMessageW(h, LB_GETHORIZONTALEXTENT, 0, 0));
+			const int scrollX = (hExtent > cw) ? ::GetScrollPos(h, SB_HORZ) : 0;
+
+			wchar_t text[1024];
+			for (int i = (top > 0 ? top : 0); i < count; ++i) {
+				RECT rcItem;
+				if (::SendMessageW(h, LB_GETITEMRECT, i, reinterpret_cast<LPARAM>(&rcItem)) == LB_ERR) {
+					break;
+				}
+				if (rcItem.top >= ch) {
+					break;
+				}
+				const bool sel = multiSel
+					? (::SendMessageW(h, LB_GETSEL, i, 0) > 0)
+					: (i == curSel);
+				if (sel) {
+					HBRUSH hi = ::CreateSolidBrush(::GetSysColor(COLOR_HIGHLIGHT));
+					::FillRect(mem, &rcItem, hi);
+					::DeleteObject(hi);
+				}
+				const int len = static_cast<int>(::SendMessageW(h, LB_GETTEXTLEN, i, 0));
+				if (len > 0 && len < _countof(text)) {
+					text[0] = L'\0';
+					if (::SendMessageW(h, LB_GETTEXT, i, reinterpret_cast<LPARAM>(text)) != LB_ERR) {
+						::SetTextColor(mem, disabled ? RGB(110, 115, 120)
+							: sel ? ::GetSysColor(COLOR_HIGHLIGHTTEXT) : TextColor());
+						RECT rcText = rcItem;
+						rcText.left += pad - scrollX;
+						rcText.right -= pad;
+						::DrawTextW(mem, text, -1, &rcText,
+							DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+					}
+				}
+				if (focused && !hideFocus && i == caret && count > 0) {
+					DrawDarkFocusRect(mem, rcItem);
+				}
+			}
+
+			if (oldFont) {
+				::SelectObject(mem, oldFont);
+			}
+			::BitBlt(hdc, 0, 0, cw, ch, mem, 0, 0, SRCCOPY);
+			::SelectObject(mem, oldBmp);
+			::DeleteObject(bmp);
+			::DeleteDC(mem);
+		}
+
+		LRESULT CALLBACK ListBoxSubclassProc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR /*id*/, DWORD_PTR /*ref*/) {
+			switch (msg) {
+				case WM_ERASEBKGND:
+					return 1; // the WM_PAINT below covers every pixel of the client
+				// A list box repaints the row that gains or loses the selection by itself, without going
+				// through WM_PAINT, so picking another entry brought the white row back (reported on the
+				// DVD language list). Let the control do its work, then ask for a full repaint whenever
+				// the selection, the contents or the scroll position can have changed - it is one blit.
+				case WM_LBUTTONDOWN:
+				case WM_LBUTTONUP:
+				case WM_LBUTTONDBLCLK:
+				case WM_MOUSEMOVE:
+				case WM_KEYDOWN:
+				case WM_CHAR:
+				case WM_SETFOCUS:
+				case WM_KILLFOCUS:
+				case WM_VSCROLL:
+				case WM_HSCROLL:
+				case WM_MOUSEWHEEL:
+				case LB_SETCURSEL:
+				case LB_SETSEL:
+				case LB_SELECTSTRING:
+				case LB_SETCARETINDEX:
+				case LB_SETTOPINDEX:
+				case LB_ADDSTRING:
+				case LB_INSERTSTRING:
+				case LB_DELETESTRING:
+				case LB_RESETCONTENT: {
+					// Repainting after the fact is not enough: the control draws the row straight to the
+					// screen, so the white one was visible while scrolling and only corrected once the
+					// scroll stopped. Hold the drawing off while the control does its work, then paint
+					// the whole thing ourselves in one blit - the same trick the combo field uses.
+					const int selBefore = static_cast<int>(::SendMessageW(h, LB_GETCURSEL, 0, 0));
+					const int topBefore = static_cast<int>(::SendMessageW(h, LB_GETTOPINDEX, 0, 0));
+					::SendMessageW(h, WM_SETREDRAW, FALSE, 0);
+					const LRESULT r = DefSubclassProc(h, msg, w, l);
+					::SendMessageW(h, WM_SETREDRAW, TRUE, 0);
+					const bool always = (msg == WM_SETFOCUS || msg == WM_KILLFOCUS
+						|| msg == LB_ADDSTRING || msg == LB_INSERTSTRING
+						|| msg == LB_DELETESTRING || msg == LB_RESETCONTENT);
+					if (always
+						|| static_cast<int>(::SendMessageW(h, LB_GETCURSEL, 0, 0)) != selBefore
+						|| static_cast<int>(::SendMessageW(h, LB_GETTOPINDEX, 0, 0)) != topBefore) {
+						::InvalidateRect(h, nullptr, FALSE);
+						::UpdateWindow(h);
+					}
+					return r;
+				}
+				case WM_PRINTCLIENT:
+					// A drop-down gets its first paint through this, not WM_PAINT, which is why it opened
+					// on the white row until the selection moved.
+					PaintListBoxClient(h, reinterpret_cast<HDC>(w));
+					return 0;
+				case WM_SHOWWINDOW:
+				case WM_WINDOWPOSCHANGED:
+					if (::IsWindowVisible(h)) { // a drop-down is shown over and over: start from scratch
+						::InvalidateRect(h, nullptr, FALSE);
+					}
+					break;
+				case WM_PAINT: {
+					PAINTSTRUCT ps;
+					HDC hdc = ::BeginPaint(h, &ps);
+					PaintListBoxClient(h, hdc);
+					::EndPaint(h, &ps);
+					return 0;
+				}
+				case WM_NCDESTROY:
+					RemoveWindowSubclass(h, ListBoxSubclassProc, kListBoxSubclassId);
+					break;
+			}
+			return DefSubclassProc(h, msg, w, l);
+		}
+
 		const UINT_PTR kStaticSubclassId = 10;
 
 		LRESULT CALLBACK StaticSubclassProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR /*uId*/, DWORD_PTR /*dw*/) {
@@ -1616,16 +1828,17 @@ namespace DarkTheme
 				// Double-buffer so the full repaint we force on horizontal scroll (to clear the
 				// hand-drawn grid-line ghosts) doesn't flicker.
 				::SendMessageW(hCtrl, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_DOUBLEBUFFER, LVS_EX_DOUBLEBUFFER);
-				// Replace the light native grid lines with our own dark ones: strip the
-				// style and remember (via the subclass ref-data) that this list wants a grid.
-				// Only do this the first time — on re-application the style is already gone,
-				// so preserve the remembered flag instead of clearing it.
+				// Replace the light native grid lines with our own dark ones: strip the style and
+				// remember (via the subclass ref-data) that this list wants a grid. The style is checked
+				// on every pass, not only the first: a page is themed before it builds itself and again
+				// when it is done, and the Mouse and Fullscreen pages ask for the grid in between - which
+				// is how the native, light grid came back on those two. A flag that was remembered is
+				// never cleared, since by then the style is gone because we took it away.
 				DWORD_PTR gridFlag = 0;
-				if (!GetWindowSubclass(hCtrl, ListViewSubclassProc, kListViewSubclassId, &gridFlag)) {
-					gridFlag = (::SendMessageW(hCtrl, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0) & LVS_EX_GRIDLINES) ? 1 : 0;
-					if (gridFlag) {
-						::SendMessageW(hCtrl, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_GRIDLINES, 0);
-					}
+				GetWindowSubclass(hCtrl, ListViewSubclassProc, kListViewSubclassId, &gridFlag);
+				if (::SendMessageW(hCtrl, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0) & LVS_EX_GRIDLINES) {
+					::SendMessageW(hCtrl, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_GRIDLINES, 0);
+					gridFlag = 1;
 				}
 				// Dark-paint the column header (and grid) via a subclass (see ListViewSubclassProc).
 				SetWindowSubclass(hCtrl, ListViewSubclassProc, kListViewSubclassId, gridFlag);
@@ -1651,6 +1864,12 @@ namespace DarkTheme
 				// on scroll, so keep the custom border even when it scrolls (the theme's own border
 				// rendered white on some machines).
 				SetWindowTheme(hCtrl, L"DarkMode_Explorer", nullptr);
+				// An owner-drawn list box is painted by the page that owns it; a plain one is painted by
+				// the style, which no longer darkens the selected row - draw those ourselves.
+				if (!(GetWindowLongW(hCtrl, GWL_STYLE) & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE))) {
+					SetWindowSubclass(hCtrl, ListBoxSubclassProc, kListBoxSubclassId, 0);
+					InvalidateRect(hCtrl, nullptr, TRUE);
+				}
 				ApplyOwnerBorder(hCtrl); // owned dark border (scrollbar stays DarkMode_Explorer)
 			} else if (_wcsicmp(cls, L"Static") == 0) {
 				// Sunken value boxes (e.g. Brightness/Contrast/Hue/Saturation on the
@@ -1735,9 +1954,20 @@ namespace DarkTheme
 			RemoveWindowSubclass(hChild, SpinSubclassProc,     kSpinSubclassId);
 			FreeOwnerBorder(hChild); // owning border: restores the stripped WS_EX_CLIENTEDGE/WS_BORDER + frees the heap data
 			RemoveWindowSubclass(hChild, ComboBorderSubclassProc, kComboBorderSubclassId);
+			{   // the drop-down list of a combo is not a child of the dialog, so undo it from here
+				COMBOBOXINFO cbi = { sizeof(cbi) };
+				if (::GetComboBoxInfo(hChild, &cbi) && cbi.hwndList) {
+					RemoveWindowSubclass(cbi.hwndList, ListBoxSubclassProc, kListBoxSubclassId);
+					SetWindowTheme(cbi.hwndList, nullptr, nullptr);
+					if (pAllowDarkModeForWindow) {
+						pAllowDarkModeForWindow(cbi.hwndList, false);
+					}
+				}
+			}
 			RemoveWindowSubclass(hChild, TrackbarSubclassProc, kTrackbarSubclassId);
 			RemoveWindowSubclass(hChild, StaticSubclassProc,   kStaticSubclassId);
 			RemoveWindowSubclass(hChild, GripSubclassProc,     kGripSubclassId);
+			RemoveWindowSubclass(hChild, ListBoxSubclassProc,  kListBoxSubclassId);
 			// Un-hide a separator we hid while dark (see the SS_ETCHED* branch in ThemeControl) so it draws
 			// its own native etched line again, which is the correct look in the light theme.
 			if (::GetPropW(hChild, L"MPC_ETCHED_ORIG")) {
@@ -2563,15 +2793,24 @@ namespace DarkTheme
 		// each group is ordered Normal, Hot, Pressed, Disabled
 		const int stateId = stateBase + (disabled ? 3 : pressed ? 2 : hot ? 1 : 0);
 
-		SIZE glyph = { 13, 13 };
+		const int dpi = static_cast<int>(DpiForWindow(hCtrl));
+		SIZE glyph = { ::MulDiv(13, dpi, 96), ::MulDiv(13, dpi, 96) };
 		HTHEME hTheme = OpenThemeData(hCtrl, L"Button");
 		if (hTheme) {
 			GetThemePartSize(hTheme, pDC->GetSafeHdc(), partId, stateId, nullptr, TS_DRAW, &glyph);
 		}
+		// Never ask for more room than the control has. The dialog templates give these buttons 8
+		// dialog units, which at 200% is the same 26px the theme wants for the glyph, so the two tie -
+		// and a machine that rounds either of them the other way clips the circle or the box (#1299).
+		// Windows fits its own glyph into the control; do the same instead of overflowing it.
+		const int avail = std::min<int>(rc.Height(), rc.Width());
+		if (avail > 0 && glyph.cy > avail) {
+			glyph.cx = glyph.cy = avail;
+		}
 
 		CRect rcGlyph;
 		rcGlyph.left   = rc.left;
-		rcGlyph.top    = (style & BS_MULTILINE) ? rc.top + 1 : rc.top + (rc.Height() - glyph.cy) / 2;
+		rcGlyph.top    = (style & BS_MULTILINE) ? rc.top + ::MulDiv(1, dpi, 96) : rc.top + (rc.Height() - glyph.cy) / 2;
 		rcGlyph.right  = rcGlyph.left + glyph.cx;
 		rcGlyph.bottom = rcGlyph.top + glyph.cy;
 
@@ -2593,7 +2832,9 @@ namespace DarkTheme
 		}
 
 		CRect rcText = rc;
-		rcText.left = rcGlyph.right + 4;
+		// The gap between the glyph and the caption is 4px at 96 dpi and has to grow with the DPI, or
+		// the caption ends up against the box (measured at 200%: Windows leaves 7px, this one left 5).
+		rcText.left = rcGlyph.right + ::MulDiv(4, dpi, 96);
 
 		HFONT hFont = reinterpret_cast<HFONT>(::SendMessageW(hCtrl, WM_GETFONT, 0, 0));
 		CFont* pOldFont = hFont ? pDC->SelectObject(CFont::FromHandle(hFont)) : nullptr;

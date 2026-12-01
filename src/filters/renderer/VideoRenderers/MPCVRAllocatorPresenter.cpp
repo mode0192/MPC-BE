@@ -88,7 +88,7 @@ HRESULT CMPCVRAllocatorPresenter::SetDevice(IDirect3DDevice9* pD3DDev)
 	if (m_pSubPicAllocator) {
 		m_pSubPicAllocator->ChangeDevice(pD3DDev);
 	} else {
-		m_pSubPicAllocator = DNew CDX9SubPicAllocator(pD3DDev, m_maxSubtitleTextureSize, true);
+		m_pSubPicAllocator = DNew CDX9SubPicAllocator(pD3DDev, m_maxSubtitleTextureSize, 'MPC');
 		if (!m_pSubPicAllocator) {
 			return E_FAIL;
 		}
@@ -386,7 +386,7 @@ STDMETHODIMP CMPCVRAllocatorPresenter::ClearPixelShaders(int target)
 	return hr;
 }
 
-BYTE* WriteChunk(BYTE* dst, const uint32_t code, const int32_t size, BYTE* data)
+static BYTE* WriteChunk(BYTE* dst, const uint32_t code, const int32_t size, BYTE* data)
 {
 	memcpy(dst, &code, 4);
 	dst += 4;

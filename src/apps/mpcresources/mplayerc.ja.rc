@@ -271,8 +271,8 @@ BEGIN
     COMBOBOX        IDC_COMBO2,10,118,109,30,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     GROUPBOX        "設定の保存場所",IDC_STATIC,5,135,115,55
     CONTROL         "Windows レジストリ",IDC_RADIO4,"Button",BS_AUTORADIOBUTTON | BS_TOP | WS_GROUP,10,148,106,10
-    CONTROL         "ユーザー プロファイル",IDC_RADIO5,"Button",BS_AUTORADIOBUTTON | BS_TOP,10,161,106,10
-    CONTROL         "MPC-BE フォルダー",IDC_RADIO6,"Button",BS_AUTORADIOBUTTON | BS_TOP,10,175,106,10
+    CONTROL         "ユーザー プロファイル",IDC_RADIO5,"Button",BS_AUTORADIOBUTTON | BS_TOP,10,162,106,10
+    CONTROL         "MPC-BE フォルダー",IDC_RADIO6,"Button",BS_AUTORADIOBUTTON | BS_TOP,10,176,106,10
     GROUPBOX        "履歴",IDC_STATIC,124,5,167,128,WS_GROUP
     CONTROL         "最近使ったファイルの履歴を保存する",IDC_CHECK1,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,17,156,9
@@ -290,9 +290,9 @@ BEGIN
     CONTROL         "最近使ったファイルの URL のタイトルを表示する",IDC_CHECK4,
                     "Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP,129,112,156,17
     GROUPBOX        "その他",IDC_STATIC,124,135,167,55,WS_GROUP
-    CONTROL         "タスクトレイ アイコン",IDC_CHECK3,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,147,156,9
-    CONTROL         "「ディスクを開く」のメニューを無効にする",IDC_CHECK10,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,159,156,9
-    CONTROL         "プロセスの優先度を 通常以上 にする",IDC_CHECK9,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,171,156,9
+    CONTROL         "タスクトレイ アイコン",IDC_CHECK3,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,148,156,9
+    CONTROL         "「ディスクを開く」のメニューを無効にする",IDC_CHECK10,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,160,156,9
+    CONTROL         "プロセスの優先度を 通常以上 にする",IDC_CHECK9,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,172,156,9
     GROUPBOX        "ネットワーク タイムアウト",IDC_STATIC,124,191,167,41,WS_GROUP
     LTEXT           "接続:",IDC_STATIC,129,202,96,8
     EDITTEXT        IDC_EDIT2,230,200,29,13,ES_RIGHT | ES_AUTOHSCROLL | ES_NUMBER
@@ -331,8 +331,8 @@ BEGIN
     GROUPBOX        "再生",IDC_STATIC,5,5,129,60
     CONTROL         "再生",IDC_RADIO1,"Button",BS_AUTORADIOBUTTON | WS_GROUP,10,17,55,10
     CONTROL         "常時リピート",IDC_RADIO2,"Button",BS_AUTORADIOBUTTON,10,32,116,8
-    EDITTEXT        IDC_EDIT1,65,15,20,13,ES_AUTOHSCROLL | ES_NUMBER | WS_GROUP
-    LTEXT           "回",IDC_STATIC1,90,17,40,8
+    EDITTEXT        IDC_EDIT1,65,17,20,13,ES_AUTOHSCROLL | ES_NUMBER | WS_GROUP
+    LTEXT           "回",IDC_STATIC1,90,18,40,8
     CONTROL         "再生完了時に巻き戻す",IDC_CHECK1,"Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP,10,45,116,18
     GROUPBOX        "コントロール",IDC_STATIC,5,67,286,54
     LTEXT           "音量調節の刻み幅:",IDC_STATIC,10,79,108,8
@@ -2612,14 +2612,15 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_PPAGE_OUTPUT_MPCVR  "MPC Video Renderer"
     IDS_PPAGE_OUTPUT_EVR    "Enhanced Video Renderer"
     IDS_PPAGE_OUTPUT_EVR_CUSTOM "Enhanced Video Renderer (カスタム プレゼンター)"
+    IDS_PPAGE_OUTPUT_SYNC   "同期ビデオ レンダラー"
+    IDS_PPAGE_OUTPUT_MPCVR  "MPC Video Renderer"
     IDS_PPAGE_OUTPUT_DXR    "Haali Video Renderer"
+    IDS_PPAGE_OUTPUT_MADVR  "madVR"
+    IDS_PPAGE_OUTPUT_FRANKY "FrankyRenderer"
     IDS_PPAGE_OUTPUT_NULL_ANY "Null (すべて)"
     IDS_PPAGE_OUTPUT_NULL_UNCOMP "Null (非圧縮)"
-    IDS_PPAGE_OUTPUT_MADVR  "madVR"
-    IDS_PPAGE_OUTPUT_SYNC   "同期ビデオ レンダラー"
     IDS_PPAGE_OUTPUT_UNAVAILABLEMSG "選択されたレンダラーはインストールされていません。"
     IDS_REND_NOT_AVAILABLE  "**利用不能**"
 END
@@ -3301,13 +3302,14 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_DESC_NULLVR_ANY     "あらゆる動画の (ような) メディア タイプに接続して入力サンプルをどこにも出力しません。映像の表示を必要とせず、CPU を無駄な動作から節約したい場合に使用してください。"
-    IDS_DESC_NULLVR_UNCOMP  "標準の Null レンダラーと同じですが、これは非圧縮タイプにのみ接続します。"
     IDS_DESC_EVR            "ハードウェア デコードをサポートするビデオ レンダラーです。"
     IDS_DESC_EVR_CP         "EVR と同じですが、字幕作成と後処理のためにアロケーター プレゼンターを使用します。"
-    IDS_DESC_MADVR          "高品質のレンダラーであり、D3D9 以降をサポートする GPU が必要です。"
     IDS_DESC_EVR_SYNC       "EVR (CP) と同じですが、動画のフレーム レートをディスプレイのリフレッシュ レートと同期させて、ビデオ フレームのスキップや重複をなくすためのオプションがいくつかあります。"
     IDS_DESC_MPC_VR         "Direct3D 11 をサポートするビデオ レンダラーです。"
+    IDS_DESC_MADVR          "高品質のレンダラーであり、D3D9 以降をサポートする GPU が必要です。"
+    IDS_DESC_FRANKY_VR      "libplacebo based renderer."
+    IDS_DESC_NULLVR_ANY     "あらゆる動画の (ような) メディア タイプに接続して入力サンプルをどこにも出力しません。映像の表示を必要とせず、CPU を無駄な動作から節約したい場合に使用してください。"
+    IDS_DESC_NULLVR_UNCOMP  "標準の Null レンダラーと同じですが、これは非圧縮タイプにのみ接続します。"
 END
 
 STRINGTABLE

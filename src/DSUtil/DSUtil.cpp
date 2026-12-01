@@ -30,11 +30,9 @@
 #include <clsids.h>
 #include <wmcodecdsp.h>
 #include <moreuuids.h>
-#include <dxva2_guids.h>
 #include <basestruct.h>
 #include <emmintrin.h>
 #include <d3d9.h>
-#include <dxva2api.h>
 #include <mvrInterfaces.h>
 
 int CountPins(IBaseFilter* pBF, int& nIn, int& nOut, int& nInC, int& nOutC)
@@ -201,6 +199,8 @@ bool IsVideoRenderer(const CLSID clsid)
 		|| clsid == CLSID_madVRAllocatorPresenter // AP for madVR
 		|| clsid == CLSID_MPCVR                   // MPC VR
 		|| clsid == CLSID_MPCVRAllocatorPresenter // AP for MPC VR
+		|| clsid == CLSID_FrankyRenderer
+		|| clsid == CLSID_FrankyAllocatorPresenter
 		|| clsid == CLSID_OverlayMixer) {
 		return true;
 	}
@@ -242,7 +242,8 @@ bool IsAudioWaveRenderer(IBaseFilter* pBF)
 			clsid == GUIDFromCString(L"{EC9ED6FC-7B03-4cb6-8C01-4EABE109F26B}") || // MediaPortal Audio Renderer
 			clsid == GUIDFromCString(L"{50063380-2B2F-4855-9A1E-40FCA344C7AC}") || // Surodev ASIO Renderer
 			clsid == GUIDFromCString(L"{8DE31E85-10FC-4088-8861-E0EC8E70744A}") || // MultiChannel ASIO Renderer
-			clsid == GUIDFromCString(L"{205F9417-8EEF-40B4-91CF-C7C6A96936EF}")    // MBSE MultiChannel ASIO Renderer
+			clsid == GUIDFromCString(L"{205F9417-8EEF-40B4-91CF-C7C6A96936EF}") || // MBSE MultiChannel ASIO Renderer
+			clsid == GUIDFromCString(L"{8A793BA1-CF7E-4F24-939F-288D13CA5787}")    // ARE Audio Renderer
 	);
 }
 
@@ -1442,6 +1443,21 @@ CStringW CStringFromGUID(const GUID& guid)
 	return str;
 }
 
+GUID GetMediaSubtypeGUID(const DWORD fourcc)
+{
+	GUID mediasubtype = { fourcc, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 };
+	return mediasubtype;
+}
+
+bool GetMediaSubtypeFourcc(const GUID& subtype, DWORD& fourcc)
+{
+	if (memcmp(&subtype.Data2, &MEDIASUBTYPE_YUY2.Data2, sizeof(GUID) - sizeof(GUID::Data1)) == 0) {
+		fourcc = subtype.Data1;
+		return true;
+	}
+	return false;
+}
+
 int MakeAACInitData(BYTE* pData, int profile, int freq, int channels)
 {
 	int srate_idx;
@@ -1587,17 +1603,16 @@ void RegisterSourceFilter(const CLSID& clsid, const GUID& subtype2, LPCWSTR chkb
 	va_end(marker);
 }
 
-void RegisterSourceFilter(const CLSID& clsid, const GUID& subtype2, const std::list<CStringW>& chkbytes, LPCWSTR ext, ...)
+void RegisterSourceFilter(const CLSID& clsid, const GUID& subtype2, const std::vector<LPCWSTR>& chkbytes, LPCWSTR ext, ...)
 {
 	CStringW null = CStringFromGUID(GUID_NULL);
 	CStringW majortype = CStringFromGUID(MEDIATYPE_Stream);
 	CStringW subtype = CStringFromGUID(subtype2);
 
-	auto it = chkbytes.begin();
-	for (int i = 0; it != chkbytes.end(); i++) {
+	for (unsigned i = 0; i < chkbytes.size(); i++) {
 		CStringW idx;
-		idx.Format(L"%d", i);
-		SetRegKeyValue(L"Media Type\\" + majortype, subtype, idx, *it++);
+		idx.Format(L"%u", i);
+		SetRegKeyValue(L"Media Type\\" + majortype, subtype, idx, chkbytes[i]);
 	}
 
 	SetRegKeyValue(L"Media Type\\" + majortype, subtype, L"Source Filter", CStringFromGUID(clsid));
@@ -1616,97 +1631,6 @@ void RegisterSourceFilter(const CLSID& clsid, const GUID& subtype2, const std::l
 void UnRegisterSourceFilter(const GUID& subtype)
 {
 	DeleteRegKey(L"Media Type\\" + CStringFromGUID(MEDIATYPE_Stream), CStringFromGUID(subtype));
-}
-
-static const struct {
-	const GUID*  Guid;
-	const WCHAR* Description;
-} s_dxva2_vld_decoders[] = {
-	// MPEG1
-	{&DXVA2_ModeMPEG1_VLD,							L"MPEG-1"},
-	// MPEG2
-	{&DXVA2_ModeMPEG2_VLD,							L"MPEG-2"},
-	{&DXVA2_ModeMPEG2and1_VLD,						L"MPEG-2/MPEG-1"},
-	// MPEG4
-	{&DXVA2_ModeMPEG4pt2_VLD_Simple,				L"MPEG-4 SP"},
-	{&DXVA2_ModeMPEG4pt2_VLD_AdvSimple_NoGMC,		L"MPEG-4 ASP, no GMC"},
-	{&DXVA2_ModeMPEG4pt2_VLD_AdvSimple_GMC,			L"MPEG-4 ASP, GMC"},
-	{&DXVA2_MPEG4pt2_VLD_AdvSimple_Nvidia,			L"MPEG-4 ASP (Nvidia)"},
-	// VC-1
-	{&DXVA2_ModeVC1_D,/*DXVA2_ModeVC1_VLD*/			L"VC-1"},
-	{&DXVA2_ModeVC1_D2010,							L"VC-1 (2010)"},
-	{&DXVA2_VC1_VLD_Intel,							L"VC-1 (Intel)"},
-	{&DXVA2_VC1_VLD_2_Intel,						L"VC-1 (Intel, 2)"},
-	// H.264
-	{&DXVA2_ModeH264_E,/*DXVA2_ModeH264_VLD_NoFGT*/	L"H.264, no FGT"},
-	{&DXVA2_ModeH264_F,/*DXVA2_ModeH264_VLD_FGT*/	L"H.264, FGT"},
-	{&DXVA2_ModeH264_VLD_WithFMOASO_NoFGT,			L"H.264, no FGT, with FMOASO"},
-	{&DXVA2_H264_VLD_Intel,							L"H.264 (Intel)"},
-	{&DXVA2_H264_VLD_NoFGT_AMD,						L"H.264 (AMD)"},
-	// H.264 stereo
-	{&DXVA2_ModeH264_VLD_Stereo_Progressive_NoFGT,	L"H.264 stereo progressive, no FGT"},
-	{&DXVA2_ModeH264_VLD_Stereo_NoFGT,				L"H.264 stereo, no FGT"},
-	{&DXVA2_ModeH264_VLD_Multiview_NoFGT,			L"H.264 multiview, no FGT"},
-	// HEVC
-	{&DXVA2_ModeHEVC_VLD_Main,						L"HEVC"},
-	{&DXVA2_ModeHEVC_VLD_Main10,					L"HEVC 10-bit"},
-
-	{&D3D11_DECODER_PROFILE_HEVC_VLD_MAIN12,		L"HEVC 12-bit"},
-	{&D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10_422,	L"HEVC 422 10-bit"},
-	{&D3D11_DECODER_PROFILE_HEVC_VLD_MAIN12_422,	L"HEVC 422 12-bit"},
-	{&D3D11_DECODER_PROFILE_HEVC_VLD_MAIN_444,		L"HEVC 444 8-bit"},
-	{&D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10_444,	L"HEVC 444 10-bit"},
-	{&D3D11_DECODER_PROFILE_HEVC_VLD_MAIN12_444,	L"HEVC 444 12-bit"},
-	// VP8
-	{&DXVA2_ModeVP8_VLD,							L"VP8"},
-	// VP9
-	{&DXVA2_ModeVP9_VLD_Profile0,					L"VP9"},
-	{&DXVA2_ModeVP9_VLD_10bit_Profile2,				L"VP9 10-bit"},
-	{&DXVA2_VP9_VLD_Intel,							L"VP9 Intel"},
-	// AV1
-	{&DXVA2_ModeAV1_VLD_Profile0,					L"AV1 profile 0"},
-	// HEVC Intel
-	{&DXVA2_HEVC_VLD_Main12_Intel,					L"HEVC 12-bit Intel"},
-	{&DXVA2_HEVC_VLD_Main422_10_Intel,				L"HEVC 422 10-bit Intel"},
-	{&DXVA2_HEVC_VLD_Main422_12_Intel,				L"HEVC 422 12-bit Intel"},
-	{&DXVA2_HEVC_VLD_Main444_Intel,					L"HEVC 444 8-bit Intel"},
-	{&DXVA2_HEVC_VLD_Main444_10_Intel,				L"HEVC 444 10-bit Intel"},
-	{&DXVA2_HEVC_VLD_Main444_12_Intel,				L"HEVC 444 12-bit Intel"},
-};
-
-CStringW GetDXVAModeString(const GUID& guidDecoder)
-{
-	if (guidDecoder == GUID_NULL) {
-		return L"Not using DXVA";
-	}
-
-	for (const auto& decoder : s_dxva2_vld_decoders) {
-		if (guidDecoder == *decoder.Guid) {
-			return decoder.Description;
-		}
-	}
-
-	return CStringFromGUID(guidDecoder);
-}
-
-CStringW GetDXVAModeStringAndName(const GUID& guidDecoder)
-{
-	CStringW str = CStringFromGUID(guidDecoder) + L" ";
-
-	if (guidDecoder == GUID_NULL) {
-		str.Append(L"Not using DXVA");
-		return str;
-	}
-
-	for (const auto& decoder : s_dxva2_vld_decoders) {
-		if (guidDecoder == *decoder.Guid) {
-			str.Append(decoder.Description);
-			return str;
-		}
-	}
-
-	str.Append(L"Unknown");
-	return str;
 }
 
 CStringW DVDtimeToString(const DVD_HMSF_TIMECODE dvd_tc, bool showZeroHours)

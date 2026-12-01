@@ -1,5 +1,5 @@
 /*
- * (C) 2020-2025 see Authors.txt
+ * (C) 2020-2026 see Authors.txt
  *
  * This file is part of MPC-BE.
  *
@@ -66,7 +66,7 @@ HRESULT CMPC8File::Open(CBaseSplitterFile* pFile)
 	m_pFile->Seek(0);
 	m_header_pos = m_pFile->GetPos();
 	DWORD id = 0;
-	if (m_pFile->ByteRead((BYTE*)&id, 4) != S_OK || id != FCC('MPCK')) {
+	if (m_pFile->ByteRead(&id, 4) != S_OK || id != FCC('MPCK')) {
 		return E_FAIL;
 	}
 
@@ -155,7 +155,7 @@ bool CMPC8File::ReadChunkHeader(chunk_t& chunk)
 {
 	chunk.pos = m_pFile->GetPos();
 
-	if (m_pFile->ByteRead((BYTE*)&chunk.id, 2) != S_OK) {
+	if (m_pFile->ByteRead(&chunk.id, 2) != S_OK) {
 		return false;
 	}
 
@@ -189,7 +189,7 @@ bool CMPC8File::ReadStreamHeader()
 	}
 
 	m_channels = (m_extradata[1] >> 4) + 1;
-	const auto samplerateidx = m_extradata[0] >> 5;
+	const unsigned samplerateidx = m_extradata[0] >> 5u;
 	if (samplerateidx >= std::size(freq)) {
 		return false;
 	}
@@ -261,22 +261,22 @@ void CMPC8File::ReadChapter(const uint64_t size)
 		if (APEChapters.ReadFooter(ptr.get(), footer_size) && APEChapters.GetTagSize()) {
 			const auto tag_size = APEChapters.GetTagSize();
 			if (tag_size == (buf_size - footer_size) && APEChapters.ReadTags(ptr.get() + footer_size, tag_size)) {
-				CString track, title;
+				CStringW track, title;
 				for (const auto& [key, desc, value] : APEChapters.TagItems) {
 					std::visit(overloaded{
 						[&](const CStringW& tagValue) {
-							CString tagKey(key); tagKey.MakeLower();
+							CStringW tagKey(key); tagKey.MakeLower();
 							if (tagKey == L"track") {
-								track = std::get<CString>(value);
+								track = std::get<CStringW>(value);
 							} else if (tagKey == L"title") {
-								title = std::get<CString>(value);
+								title = std::get<CStringW>(value);
 							}
 						},
 						[&](const auto& tagValue) {},
 					}, value);
 				}
 
-				CString chapterTitle;
+				CStringW chapterTitle;
 				if (!track.IsEmpty() && !title.IsEmpty()) {
 					chapterTitle.Format(L"%s - %s", title.GetString(), track.GetString());
 				} else if (!title.IsEmpty()) {

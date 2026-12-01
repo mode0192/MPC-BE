@@ -271,8 +271,8 @@ BEGIN
     COMBOBOX        IDC_COMBO2,10,118,109,30,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     GROUPBOX        "Locația setărilor",IDC_STATIC,5,135,115,55
     CONTROL         "Regiștrii din Windows",IDC_RADIO4,"Button",BS_AUTORADIOBUTTON | BS_TOP | WS_GROUP,10,148,106,10
-    CONTROL         "Profilul utilizatorului",IDC_RADIO5,"Button",BS_AUTORADIOBUTTON | BS_TOP,10,161,106,10
-    CONTROL         "Dosarul (Folderul) playerului",IDC_RADIO6,"Button",BS_AUTORADIOBUTTON | BS_TOP,10,175,106,10
+    CONTROL         "Profilul utilizatorului",IDC_RADIO5,"Button",BS_AUTORADIOBUTTON | BS_TOP,10,162,106,10
+    CONTROL         "Dosarul (Folderul) playerului",IDC_RADIO6,"Button",BS_AUTORADIOBUTTON | BS_TOP,10,176,106,10
     GROUPBOX        "Istoric",IDC_STATIC,124,5,167,128,WS_GROUP
     CONTROL         "Ține un istoric al ultimelor fișiere deschise",IDC_CHECK1,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,17,156,9
@@ -290,9 +290,9 @@ BEGIN
     CONTROL         "Afișează titlul pentru adresa URL în fișierele recente",IDC_CHECK4,
                     "Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP,129,112,156,17
     GROUPBOX        "Altele",IDC_STATIC,124,135,167,55,WS_GROUP
-    CONTROL         "Pictogramă în zona de notificare",IDC_CHECK3,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,147,156,9
-    CONTROL         "Dezactivează meniul „Deschide discul”",IDC_CHECK10,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,159,156,9
-    CONTROL         "Prioritatea procesării peste cea normală",IDC_CHECK9,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,171,156,9
+    CONTROL         "Pictogramă în zona de notificare",IDC_CHECK3,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,148,156,9
+    CONTROL         "Dezactivează meniul „Deschide discul”",IDC_CHECK10,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,160,156,9
+    CONTROL         "Prioritatea procesării peste cea normală",IDC_CHECK9,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,172,156,9
     GROUPBOX        "Întreruperi de rețea",IDC_STATIC,124,191,167,41,WS_GROUP
     LTEXT           "Conexiune:",IDC_STATIC,129,202,96,8
     EDITTEXT        IDC_EDIT2,230,200,29,13,ES_RIGHT | ES_AUTOHSCROLL | ES_NUMBER
@@ -331,8 +331,8 @@ BEGIN
     GROUPBOX        "Redare",IDC_STATIC,5,5,129,60
     CONTROL         "Redă (de)",IDC_RADIO1,"Button",BS_AUTORADIOBUTTON | WS_GROUP,10,17,55,10
     CONTROL         "Repetă la nesfârșit",IDC_RADIO2,"Button",BS_AUTORADIOBUTTON,10,32,116,8
-    EDITTEXT        IDC_EDIT1,65,15,20,13,ES_AUTOHSCROLL | ES_NUMBER | WS_GROUP
-    LTEXT           "dată/(de) ori",IDC_STATIC1,90,17,40,8
+    EDITTEXT        IDC_EDIT1,65,17,20,13,ES_AUTOHSCROLL | ES_NUMBER | WS_GROUP
+    LTEXT           "dată/(de) ori",IDC_STATIC1,90,18,40,8
     CONTROL         "Derulează la început la terminarea redării",IDC_CHECK1,"Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP,10,45,116,18
     GROUPBOX        "Control (Comandă)",IDC_STATIC,5,67,286,54
     LTEXT           "Pasul de volum:",IDC_STATIC,10,79,108,8
@@ -2613,14 +2613,15 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_PPAGE_OUTPUT_MPCVR  "Randorul video MPC (MPC Video Renderer)"
-    IDS_PPAGE_OUTPUT_EVR    "Randorul video îmbunătăţit - EVR"
+    IDS_PPAGE_OUTPUT_EVR    "Randorul video îmbunătăţit (Enhanced Video Renderer) - EVR"
     IDS_PPAGE_OUTPUT_EVR_CUSTOM "Randorul video îmbunătăţit (cu prezentator personalizat) - EVR (CP)"
-    IDS_PPAGE_OUTPUT_DXR    "Randorul video Haali"
+    IDS_PPAGE_OUTPUT_SYNC   "Randorul/Motorul de randare (de sincronizare) Sync"
+    IDS_PPAGE_OUTPUT_MPCVR  "Randorul video MPC (MPC Video Renderer)"
+    IDS_PPAGE_OUTPUT_DXR    "Randorul video Haali (Motorul de randare video Haali)"
+    IDS_PPAGE_OUTPUT_MADVR  "madVR"
+    IDS_PPAGE_OUTPUT_FRANKY "FrankyRenderer"
     IDS_PPAGE_OUTPUT_NULL_ANY "Null (orice)"
     IDS_PPAGE_OUTPUT_NULL_UNCOMP "Null (necompresat)"
-    IDS_PPAGE_OUTPUT_MADVR  "madVR"
-    IDS_PPAGE_OUTPUT_SYNC   "Randorul (de sincronizare) Sync"
     IDS_PPAGE_OUTPUT_UNAVAILABLEMSG "Randorul selectat nu este instalat."
     IDS_REND_NOT_AVAILABLE  "**indisponibil**"
 END
@@ -3302,13 +3303,14 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_DESC_NULLVR_ANY     "Se conectează la orice mediu de tip video și mostrele video nu vor fi trimise niciunde. Folosește-l atunci când nu ai nevoie de afișarea video și vrei să salvezi procesorul de la o muncă inutilă."
-    IDS_DESC_NULLVR_UNCOMP  "La fel ca randorul normal Null, dar acesta se va conecta doar la tipurile necomprimate."
     IDS_DESC_EVR            "Randor video cu suport pentru decodare (decodificare) hardware."
     IDS_DESC_EVR_CP         "La fel ca EVR, dar cu modul Alocator-Prezentator (Allocator-Presenter) pentru subtitrare și postprocesare."
-    IDS_DESC_MADVR          "Randor de calitate ridicată, necesită un GPU (o placă video/grafică) ce suportă D3D9 sau o versiune mai nouă."
     IDS_DESC_EVR_SYNC       "La fel ca EVR (CP), dar oferă mai multe opțiuni pentru a sincroniza rata de cadre video cu rata de reîmprospătare a afișajului pentru a elimina cadrele video sărite sau duplicate."
-    IDS_DESC_MPC_VR         "Randor video cu suport pentru Direct3D 11."
+    IDS_DESC_MPC_VR         "Randor video (Motor de randare video) cu suport pentru Direct3D 11."
+    IDS_DESC_MADVR          "Randor de calitate ridicată, necesită un GPU (o placă video/grafică) ce suportă D3D9 sau o versiune mai nouă."
+    IDS_DESC_FRANKY_VR      "Randor (Motor de randare) bazat pe libplacebo."
+    IDS_DESC_NULLVR_ANY     "Se conectează la orice mediu de tip video și mostrele video nu vor fi trimise niciunde. Folosește-l atunci când nu ai nevoie de afișarea video și vrei să salvezi procesorul de la o muncă inutilă."
+    IDS_DESC_NULLVR_UNCOMP  "La fel ca randorul normal Null, dar acesta se va conecta doar la tipurile necomprimate."
 END
 
 STRINGTABLE

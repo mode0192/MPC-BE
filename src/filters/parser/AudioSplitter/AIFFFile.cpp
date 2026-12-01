@@ -1,5 +1,5 @@
 /*
- * (C) 2020-2021 see Authors.txt
+ * (C) 2020-2026 see Authors.txt
  *
  * This file is part of MPC-BE.
  *
@@ -21,15 +21,15 @@
 #include "stdafx.h"
 #include "AIFFFile.h"
 
-#pragma pack(push, 1)
-typedef union {
+#define AIFF_C_VERSION1 FCC(0xA2805140)
+
+union chunk_t {
 	struct {
 		DWORD id;
 		DWORD size;
 	};
 	BYTE data[8];
-} chunk_t;
-#pragma pack(pop)
+};
 
 //
 // CAIFFFile
@@ -76,7 +76,7 @@ HRESULT CAIFFFile::Open(CBaseSplitterFile* pFile)
 	BYTE data[12];
 	if (m_pFile->ByteRead(data, sizeof(data)) != S_OK
 			|| GETU32(data+0) != FCC('FORM')
-			|| GETU32(data+8) != FCC('AIFF')) {
+			|| (GETU32(data+8) != FCC('AIFF') && (GETU32(data+8) != FCC('AIFC')))) {
 		return E_FAIL;
 	}
 
@@ -103,10 +103,19 @@ HRESULT CAIFFFile::Open(CBaseSplitterFile* pFile)
 				return E_FAIL;
 			}
 			break;
+		case FCC('FVER'):
+			if (m_pFile->ByteRead(&m_version, 4) != S_OK || m_version != AIFF_C_VERSION1) {
+				return E_FAIL;
+			}
+			break;
 		case FCC('SSND'):
 			m_endpos = m_pFile->GetPos() + Chunk.size;
 
-			m_startpos = m_pFile->BitRead(32);
+			if (m_pFile->ByteRead(data, 4) != S_OK) {
+				return E_FAIL;
+			}
+			m_startpos = _byteswap_ushort(GETU32(data));
+
 			m_pFile->Skip(4);
 			m_startpos += m_pFile->GetPos();
 			break;
@@ -121,7 +130,7 @@ HRESULT CAIFFFile::Open(CBaseSplitterFile* pFile)
 			break;
 		}
 
-		m_pFile->Seek(pos + Chunk.size);
+		m_pFile->Seek(pos + ALIGN(Chunk.size, 2));
 	}
 
 	m_pFile->Seek(m_startpos);
@@ -169,12 +178,17 @@ int CAIFFFile::GetAudioFrame(CPacket* packet, REFERENCE_TIME rtStart)
 
 HRESULT CAIFFFile::ReadCommonTag(const DWORD chunk_size)
 {
-	m_channels = m_pFile->BitRead(16);
-	m_pFile->Skip(4);
-	m_bitdepth = m_pFile->BitRead(16);
+	uint16_t data[9];
 
-	int16_t exp = m_pFile->BitRead(16) - 16383 - 63;
-	uint64_t val = m_pFile->BitRead(64);
+	if (chunk_size < 18 || m_pFile->ByteRead(&data, 18) != S_OK) {
+		return E_FAIL;
+	};
+
+	m_channels = _byteswap_ushort(data[0]);
+	m_bitdepth = _byteswap_ushort(data[3]);
+
+	int16_t exp = _byteswap_ushort(data[4]) - 16383 - 63;
+	uint64_t val = _byteswap_uint64(GETU64(&data[5]));
 	if (exp < -63 || exp > 63) {
 		DLog(L"CAIFFFile::ReadCommonTag() : exp %d is out of range", exp);
 		return E_FAIL;
@@ -183,6 +197,41 @@ HRESULT CAIFFFile::ReadCommonTag(const DWORD chunk_size)
 
 	m_block_align = m_channels * m_bitdepth / 8;
 	m_nAvgBytesPerSec = m_samplerate * m_block_align;
+
+	if (m_version == AIFF_C_VERSION1) {
+		if (chunk_size < 18+4 || m_pFile->ByteRead(&data, 4) != S_OK) {
+			return E_FAIL;
+		};
+
+		uint32_t fourcc = GETU32(&data);
+		switch (fourcc) {
+		case FCC('NONE'):
+		case FCC('raw '):
+		case FCC('twos'):
+		case FCC('sowt'):
+		case FCC('in24'):
+		case FCC('in32'):
+		case FCC('fl32'):
+		case FCC('fl64'):
+			m_subtype = GetMediaSubtypeGUID(fourcc);
+			break;
+		case FCC('alaw'):
+			m_wFormatTag = WAVE_FORMAT_ALAW;
+			m_subtype = MEDIASUBTYPE_ALAW;
+			break;
+		case FCC('ulaw'):
+			m_wFormatTag = WAVE_FORMAT_MULAW;
+			m_subtype = MEDIASUBTYPE_MULAW;
+			break;
+		case FCC('ima4'):
+			m_subtype = MEDIASUBTYPE_IMA4;
+			m_block_align = m_channels * 34;
+			m_block_align_samples = 64;
+			break;
+		default:
+			return E_FAIL;
+		}
+	}
 
 	m_block_size = std::max((DWORD)m_block_align, m_nAvgBytesPerSec / 16);
 	m_block_size -= m_block_size % m_block_align;
@@ -193,7 +242,7 @@ HRESULT CAIFFFile::ReadCommonTag(const DWORD chunk_size)
 HRESULT CAIFFFile::ReadMetadataTag(const DWORD chunk_id, const DWORD chunk_size)
 {
 	CStringA value;
-	if (m_pFile->ByteRead((BYTE*)value.GetBufferSetLength(chunk_size), chunk_size) == S_OK) {
+	if (m_pFile->ByteRead(value.GetBufferSetLength(chunk_size), chunk_size) == S_OK) {
 		m_info[chunk_id] = UTF8orLocalToWStr(value);
 
 		return S_OK;

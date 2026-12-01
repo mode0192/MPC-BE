@@ -53,7 +53,7 @@ int g_cTemplates = std::size(g_Templates);
 
 STDAPI DllRegisterServer()
 {
-	const std::list<CString> chkbytes = {
+	const std::vector<LPCWSTR> chkbytes = {
 		L"0,4,,4D414320",                  // 'MAC '
 		L"0,4,,7442614B",                  // 'tBaK'
 		L"0,4,,54544131",                  // 'TTA1'
@@ -71,6 +71,7 @@ STDAPI DllRegisterServer()
 		L"0,3,,4D502B",                    // 'MP+'
 		L"0,4,,664C6143",                  // 'fLaC'
 		L"0,4,,464F524D,8,4,,41494646",    // 'FORM....AIFF'
+		L"0,4,,464F524D,8,4,,41494643",    // 'FORM....AIFÑ'
 	};
 
 	RegisterSourceFilter(CLSID_AsyncReader, MEDIASUBTYPE_WAVE, chkbytes, nullptr);
@@ -195,7 +196,7 @@ HRESULT CAudioSplitterFilter::CreateOutputs(IAsyncReader* pAsyncReader)
 
 			CStringW cuetextW = UTF8ToWStr(cuetextA);
 			std::list<Chapters> ChaptersList;
-			CString sTitle, sPerformer;
+			CStringW sTitle, sPerformer;
 
 			if (ParseCUESheet(cuetextW, ChaptersList, sTitle, sPerformer)) {
 				if (CComQIPtr<IDSMPropertyBag> pPB = this) {

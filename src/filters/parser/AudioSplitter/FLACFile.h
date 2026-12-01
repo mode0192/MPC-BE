@@ -1,5 +1,5 @@
 /*
- * (C) 2020-2025 see Authors.txt
+ * (C) 2020-2026 see Authors.txt
  *
  * This file is part of MPC-BE.
  *
@@ -31,11 +31,11 @@ class CFLACFile : public CAudioFile
 	uint64_t m_totalsamples = 0;
 
 	struct {
-		CString title;
-		CString artist;
-		CString comment;
-		CString year;
-		CString album;
+		CStringW title;
+		CStringW artist;
+		CStringW comment;
+		CStringW year;
+		CStringW album;
 		bool got_vorbis_comments = false;
 	} m_info;
 
@@ -53,12 +53,12 @@ public:
 	CFLACFile();
 	~CFLACFile();
 
-	void SetProperties(IBaseFilter* pBF);
+	void SetProperties(IBaseFilter* pBF) override;
 
-	HRESULT Open(CBaseSplitterFile* pFile);
-	REFERENCE_TIME Seek(REFERENCE_TIME rt);
-	int GetAudioFrame(CPacket* packet, REFERENCE_TIME rtStart);
-	CString GetName() const { return L"Flac"; }
+	HRESULT Open(CBaseSplitterFile* pFile) override;
+	REFERENCE_TIME Seek(REFERENCE_TIME rt) override;
+	int GetAudioFrame(CPacket* packet, REFERENCE_TIME rtStart) override;
+	LPCWSTR GetName() const override { return L"Flac"; }
 
 	void UpdateFromMetadata(void* pBuffer);
 	auto* GetFile() { return m_pFile; }
