@@ -67,6 +67,7 @@
 #include "filters/parser/MatroskaSplitter/IMatroskaSplitter.h"
 #include "filters/switcher/AudioSwitcher/AudioSwitcher.h"
 #include "filters/transform/MPCVideoDec/MPCVideoDec.h"
+#include "filters/renderer/MpcAudioRenderer/IMpcAudioRenderer.h"
 #include "filters/filters/InternalPropertyPage.h"
 #include <filters/renderer/VideoRenderers/IPinHook.h>
 #include "filters/ffmpeg_link_fix.h"
@@ -3808,7 +3809,7 @@ bool CMainFrame::CancelLeftLongPressSpeed(bool bRestoreRate)
 		HRESULT hr = E_FAIL;
 		if (GetPlaybackMode() == PM_FILE) {
 			if (m_pMS) {
-				hr = m_pMS->SetRate(m_leftLongPressSpeedPreviousRate);
+				hr = SetFilePlaybackRate(m_leftLongPressSpeedPreviousRate);
 			}
 		} else if (GetPlaybackMode() == PM_DVD) {
 			if (m_pDVDC) {
@@ -8894,6 +8895,24 @@ void CMainFrame::OnUpdateGoto(CCmdUI* pCmdUI)
 }
 
 
+HRESULT CMainFrame::SetFilePlaybackRate(double rate)
+{
+	// A clock-owned rate controller keeps the graph's timestamp domain
+	// unchanged while synchronizing the new audio tempo and video clock.
+	// Never bypass IMediaSeeking for a graph that cannot do this safely.
+	if (m_pGB && GetMediaState() == State_Running) {
+		CComQIPtr<IMediaFilter> graph(m_pGB.p);
+		CComPtr<IReferenceClock> clock;
+		if (graph && SUCCEEDED(graph->GetSyncSource(&clock)) && clock) {
+			CComQIPtr<IMpcAudioRendererRateControl> controller(clock.p);
+			if (controller && SUCCEEDED(controller->SetDynamicRate(rate))) {
+				return S_OK;
+			}
+		}
+	}
+	return m_pMS ? m_pMS->SetRate(rate) : E_POINTER;
+}
+
 void CMainFrame::SetPlayingRate(double rate)
 {
 	if (m_eMediaLoadState != MLS_LOADED || m_bIsLiveOnline) {
@@ -8912,7 +8931,7 @@ void CMainFrame::SetPlayingRate(double rate)
 			if (GetMediaState() != State_Running) {
 				SendMessageW(WM_COMMAND, ID_PLAY_PLAY);
 			}
-			hr = m_pMS->SetRate(rate);
+			hr = SetFilePlaybackRate(rate);
 		}
 	} else if (GetPlaybackMode() == PM_DVD) {
 		if (GetMediaState() != State_Running) {
@@ -8954,7 +8973,7 @@ void CMainFrame::OnPlayChangeRate(UINT nID)
 		} else if (nID == ID_PLAY_DECRATE) {
 			PlaybackRate = GetPreviousRate(m_PlaybackRate, s.nSpeedStep);
 		}
-		hr = m_pMS->SetRate(PlaybackRate);
+		hr = SetFilePlaybackRate(PlaybackRate);
 	}
 	else if (GetPlaybackMode() == PM_DVD) {
 		if (nID == ID_PLAY_INCRATE) {
@@ -9014,7 +9033,7 @@ void CMainFrame::OnPlayResetRate()
 		HRESULT hr = E_FAIL;
 
 		if (GetPlaybackMode() == PM_FILE) {
-			hr = m_pMS->SetRate(1.0);
+			hr = SetFilePlaybackRate(1.0);
 		} else if (GetPlaybackMode() == PM_DVD) {
 			hr = m_pDVDC->PlayForwards(1.0, DVD_CMD_FLAG_Block, nullptr);
 		}

@@ -77,3 +77,9 @@ public IUnknown {
 	STDMETHOD_(BOOL, GetPauseKeepActive()) PURE;
 	STDMETHOD_(float, GetLowLatencyMS()) PURE;
 };
+
+// Optional no-flush rate control. Kept separate from the existing settings ABI.
+interface __declspec(uuid("AE84B08A-8D17-4B24-901D-4D4F5D97DCE2"))
+IMpcAudioRendererRateControl : public IUnknown {
+	STDMETHOD(SetDynamicRate(double rate)) PURE;
+};
