@@ -1,6 +1,6 @@
 /*
  * (C) 2003-2006 Gabest
- * (C) 2006-2025 see Authors.txt
+ * (C) 2006-2026 see Authors.txt
  *
  * This file is part of MPC-BE.
  *
@@ -715,25 +715,34 @@ static bool OpenOldSubRipper(CTextFile* file, CSimpleTextSubtitle& ret)
 
 static bool OpenLRC(CTextFile* file, CSimpleTextSubtitle& ret)
 {
-	CString buff;
+	// "https://en.wikipedia.org/wiki/LRC_(file_format)"
+	// https://amll.dev/en/guides/lyric/formats.html#lrc
+
+	CStringW buff;
+	int val = 0;
 
 	struct lrc {
-		CString text;
-		int start, end;
+		CStringW text;
+		int start, end; // ms
 	};
 	std::vector<lrc> lrc_lines;
+	int offset = 0;
 
 	for(unsigned line = 0; file->ReadString(buff); ++line) {
-		if (line == 10 && lrc_lines.empty()) {
+		if (line == 20 && lrc_lines.empty()) {
 			break; // this is not a lrc file, stop analysis
 		}
 
 		FastTrim(buff);
-		if (buff.IsEmpty()) {
+		if (buff.IsEmpty() || buff[0] != L'[') {
 			continue;
 		}
 
-		const std::wregex regex(L"\\[(\\d{2}):(\\d{2})(?:\\.(\\d{2}))?\\]");
+		if (swscanf_s(buff, L"[offset:%d]", &val) == 1) {
+			offset = -val; // A positive offset in an LRC file causes the text to appear earlier.
+		}
+
+		const std::wregex regex(L"\\[(\\d{2}):(\\d{2})(?:\\.(\\d{2,3}))?\\]");
 		std::wcmatch match;
 
 		std::vector<int> times;
@@ -743,6 +752,9 @@ static bool OpenLRC(CTextFile* file, CSimpleTextSubtitle& ret)
 				int mm = match[1].matched ? _wtoi(match[1].first) : 0;
 				int ss = match[2].matched ? _wtoi(match[2].first) : 0;
 				int ms = match[3].matched ? _wtoi(match[3].first) : 0;
+				if (match[3].length() == 2) {
+					ms *= 10;
+				}
 
 				times.push_back(((mm * 60) + ss) * 1000 + ms);
 			}
@@ -754,7 +766,7 @@ static bool OpenLRC(CTextFile* file, CSimpleTextSubtitle& ret)
 			continue;
 		}
 
-		CString txt(text);
+		CStringW txt(text);
 		FastTrim(txt);
 
 		for (const auto& time : times) {
@@ -775,7 +787,7 @@ static bool OpenLRC(CTextFile* file, CSimpleTextSubtitle& ret)
 
 	for (const auto& line : lrc_lines) {
 		if (line.text.GetLength() && line.start < line.end) {
-			ret.Add(line.text, line.start, line.end);
+			ret.Add(line.text, line.start + offset, line.end + offset);
 		}
 	}
 

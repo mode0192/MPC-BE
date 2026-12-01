@@ -1,5 +1,5 @@
 /*
- * (C) 2016-2025 see Authors.txt
+ * (C) 2016-2026 see Authors.txt
  *
  * This file is part of MPC-BE.
  *
@@ -37,15 +37,13 @@ const uint8_t chk_BUILDVER[8] = {'B', 'U', 'I', 'L', 'D', 'V', 'E', 'R'};
 const uint8_t chk_BLACKOUT[8] = {'B', 'L', 'A', 'C', 'K', 'O', 'U', 'T'};
 const uint8_t chk_BRANCHPT[8] = {'B', 'R', 'A', 'N', 'C', 'H', 'P', 'T'};
 
-#pragma pack(push, 1)
-typedef union {
-		struct {
-			uint8_t id[8];
-			uint64_t size;
-		};
-		BYTE data[16];
-	} chunk_t;
-#pragma pack(pop)
+union chunk_t {
+	struct {
+		uint8_t id[8];
+		uint64_t size;
+	};
+	BYTE data[16];
+};
 
 //
 // DTSHDFile
@@ -133,7 +131,7 @@ HRESULT CDTSHDFile::Open(CBaseSplitterFile* pFile)
 		else if (memcmp(chunk.id, chk_FILEINFO, 8) == 0) {
 			if (chunk.size < 32 * KILOBYTE) { // set limit for 'FILEINFO' chunk
 				CStringA info;
-				if (S_OK == m_pFile->ByteRead((BYTE*)info.GetBufferSetLength(chunk.size), chunk.size)) {
+				if (S_OK == m_pFile->ByteRead(info.GetBufferSetLength(chunk.size), chunk.size)) {
 					DLog(L"CCDTSHDFile::Open() : 'FILEINFO' = %hs", info);
 				}
 			}
@@ -207,13 +205,15 @@ int CDTSHDFile::GetAudioFrame(CPacket* packet, REFERENCE_TIME rtStart)
 	return size;
 }
 
-CString CDTSHDFile::GetName() const {
-	CString name = L"DTS-HD";
-
+LPCWSTR CDTSHDFile::GetName() const
+{
 	if (m_extradata.Size() == 1) {
 		const auto profile = m_extradata[0];
-		GetDTSHDDescription(profile, name);
+		LPCWSTR desc = GetDTSHDDescription(profile);
+		if (desc) {
+			return desc;
+		}
 	}
 
-	return name;
+	return L"DTS-HD";
 };

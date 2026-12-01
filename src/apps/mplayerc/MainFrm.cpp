@@ -959,6 +959,10 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 		m_CMediaControls.Init(this);
 	}
 
+	// keep DWM rendering the frame, or uxtheme paints a basic frame while the style changes for fullscreen
+	auto policy = DWMNCRP_ENABLED;
+	DwmSetWindowAttribute(m_hWnd, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+
 	RegisterApplicationRestart(L"", RESTART_NO_CRASH | RESTART_NO_HANG);
 
 	cmdLineThread = std::thread([this] { cmdLineThreadFunction(); });
@@ -3024,6 +3028,7 @@ void CMainFrame::OnTimer(UINT_PTR nIDEvent)
 			KillTimer(TIMER_MOUSE_LEFT_CLICK);
 			if (m_bLeftClickPending) {
 				m_bLeftClickPending = false;
+				m_bLeftClickDispatched = true;
 				MouseMessage(MOUSE_CLICK_LEFT, m_nLeftClickFlags, m_ptLeftClick);
 			}
 		}
@@ -3047,8 +3052,6 @@ void CMainFrame::OnTimer(UINT_PTR nIDEvent)
 		break;
 		case TIMER_DM_AUTOCHANGING: {
 			KillTimer(TIMER_DM_AUTOCHANGING);
-
-			ASSERT(GetMediaState() != State_Stopped);
 			OnPlayPlay();
 		}
 		break;
@@ -3802,18 +3805,26 @@ bool CMainFrame::CancelLeftLongPressSpeed(bool bRestoreRate)
 	m_bLeftLongPressSpeedActive = false;
 
 	if (bWasActive && bRestoreRate) {
+		HRESULT hr = E_FAIL;
 		if (GetPlaybackMode() == PM_FILE) {
 			if (m_pMS) {
-				m_pMS->SetRate(m_leftLongPressSpeedPreviousRate);
+				hr = m_pMS->SetRate(m_leftLongPressSpeedPreviousRate);
 			}
 		} else if (GetPlaybackMode() == PM_DVD) {
 			if (m_pDVDC) {
 				if (m_leftLongPressSpeedPreviousRate > 0) {
-					m_pDVDC->PlayForwards(m_leftLongPressSpeedPreviousRate, DVD_CMD_FLAG_Block, nullptr);
+					hr = m_pDVDC->PlayForwards(m_leftLongPressSpeedPreviousRate, DVD_CMD_FLAG_Block, nullptr);
 				} else {
-					m_pDVDC->PlayBackwards(-m_leftLongPressSpeedPreviousRate, DVD_CMD_FLAG_Block, nullptr);
+					hr = m_pDVDC->PlayBackwards(-m_leftLongPressSpeedPreviousRate, DVD_CMD_FLAG_Block, nullptr);
 				}
 			}
+		}
+
+		if (SUCCEEDED(hr)) {
+			m_PlaybackRate = m_leftLongPressSpeedPreviousRate;
+			CString strODSMessage;
+			strODSMessage.Format(ResStr(IDS_OSD_SPEED), Rate2String(m_PlaybackRate));
+			m_OSD.DisplayMessage(OSD_TOPRIGHT, strODSMessage);
 		}
 	}
 
@@ -3835,13 +3846,14 @@ void CMainFrame::CancelPendingLeftClick()
 	}
 }
 
+// Use a short recognition window, but respect a faster Windows setting.
+static UINT LeftClickWindowMs()
+{
+	return std::min<UINT>(250, GetDoubleClickTime());
+}
+
 void CMainFrame::ScheduleOrFireLeftClick(UINT nFlags, CPoint point)
 {
-	// PotPlayer does not publish its timer. 200 ms is the Windows minimum
-	// double-click speed and the interval those players use, counted from
-	// the press rather than from the release.
-	const UINT kLeftClickWindowMs = 250;
-
 	if (!AssignedMouseToCmd(MOUSE_CLICK_LEFT, nFlags)) {
 		return;
 	}
@@ -3852,7 +3864,9 @@ void CMainFrame::ScheduleOrFireLeftClick(UINT nFlags, CPoint point)
 	}
 
 	const UINT elapsed = GetTickCount() - m_dwLeftClickDownTick;
-	if (elapsed >= kLeftClickWindowMs) {
+	const UINT window = LeftClickWindowMs();
+	if (elapsed >= window) {
+		m_bLeftClickDispatched = true;
 		MouseMessage(MOUSE_CLICK_LEFT, nFlags, point);
 		return;
 	}
@@ -3860,11 +3874,17 @@ void CMainFrame::ScheduleOrFireLeftClick(UINT nFlags, CPoint point)
 	m_bLeftClickPending = true;
 	m_nLeftClickFlags = nFlags;
 	m_ptLeftClick = point;
-	SetTimer(TIMER_MOUSE_LEFT_CLICK, kLeftClickWindowMs - elapsed, nullptr);
+	SetTimer(TIMER_MOUSE_LEFT_CLICK, window - elapsed, nullptr);
 }
 
 void CMainFrame::OnLButtonDown(UINT nFlags, CPoint point)
 {
+	if (m_bLeftClickPending) {
+		OnTimer(TIMER_MOUSE_LEFT_CLICK);
+	}
+	m_bLeftClickDispatched = false;
+	m_dwLeftClickDownTick = GetTickCount();
+
 	if (m_bIsMPCVRExclusiveMode && m_OSD.OnLButtonDown(nFlags, point)) {
 		return;
 	}
@@ -3882,9 +3902,7 @@ void CMainFrame::OnLButtonDown(UINT nFlags, CPoint point)
 		}
 	}
 
-	CancelPendingLeftClick();
 	m_bLeftClickDefer = false;
-	m_dwLeftClickDownTick = GetTickCount();
 	m_bLeftMouseDown = TRUE;
 	BeginLeftLongPressSpeed(nFlags, point);
 
@@ -3971,6 +3989,15 @@ void CMainFrame::OnLButtonUp(UINT nFlags, CPoint point)
 
 void CMainFrame::OnLButtonDblClk(UINT nFlags, CPoint point)
 {
+	// Windows may report a double-click after our shorter recognition window.
+	// Treat that second press as a new single click, not as a second action
+	// for a first click that has already been dispatched.
+	if (ShouldDeferLeftClick() && (m_bLeftClickDispatched ||
+		(m_bLeftClickPending && GetTickCount() - m_dwLeftClickDownTick >= LeftClickWindowMs()))) {
+		OnLButtonDown(nFlags, point);
+		return;
+	}
+
 	CancelLeftLongPressSpeed(true);
 	m_bLeftLongPressSpeedDelayedClick = false;
 	CancelPendingLeftClick();
@@ -9110,7 +9137,8 @@ void CMainFrame::OnUpdatePlayFilters(CCmdUI* pCmdUI)
 
 void CMainFrame::OnSelectShaders()
 {
-	const bool bEnableD3D11 = IsWindows7SP1OrGreater() && AfxGetAppSettings().m_VRSettings.iVideoRenderer == VIDRNDT_MPCVR;
+	const CRenderersSettings& rs = AfxGetAppSettings().m_VRSettings;
+	const bool bEnableD3D11 = IsWindows7SP1OrGreater() && rs.iVideoRenderer == VIDRNDT_MPCVR;
 
 	if (IDOK != CShaderCombineDlg(GetModalParent(), bEnableD3D11).DoModal()) {
 		return;
@@ -11221,17 +11249,6 @@ void CMainFrame::ToggleFullscreen(bool fToNearest, bool fSwitchScreenResWhenHasT
 
 	m_bFullScreen = !m_bFullScreen;
 
-	// Keep the main HWND logically visible so the normal MFC/child layout runs
-	// during the fullscreen resize, but temporarily remove it from DWM
-	// presentation while its frame and geometry are being rewritten.  Cloaking
-	// is Windows 8+, so Windows 7 and earlier retain the original code path.
-	bool bCloakedForFullscreenTransition = false;
-	if (SysVersion::IsWin8orLater() && IsWindowVisible()) {
-		const BOOL bCloak = TRUE;
-		bCloakedForFullscreenTransition = SUCCEEDED(DwmSetWindowAttribute(
-			m_hWnd, DWMWA_CLOAK, &bCloak, sizeof(bCloak)));
-	}
-
 	ModifyStyle(dwRemove, dwAdd, SWP_NOZORDER);
 
 	static bool bChangeMonitor = false;
@@ -11344,17 +11361,6 @@ void CMainFrame::ToggleFullscreen(bool fToNearest, bool fSwitchScreenResWhenHasT
 
 	m_bFullScreenChangingMode = false;
 	MoveVideoWindow();
-
-	// Reveal only after the final top-level and video-child geometry has been
-	// processed. Wait for the compositor to reach the transition's final
-	// presentation point first; unlike a forced RedrawWindow this does not
-	// synchronously repaint a stale pre-WM_SIZE child surface.
-	if (bCloakedForFullscreenTransition) {
-		DwmFlush();
-
-		const BOOL bCloak = FALSE;
-		DwmSetWindowAttribute(m_hWnd, DWMWA_CLOAK, &bCloak, sizeof(bCloak));
-	}
 
 	if (bChangeMonitor && (!m_bToggleShader || !m_bToggleShaderScreenSpace)) { // Enabled shader ...
 		SetShaders();
@@ -11722,7 +11728,7 @@ void CMainFrame::MoveVideoWindow(bool bShowStats/* = false*/, bool bForcedSetVid
 			hr = m_pVW->SetWindowPosition(rWnd.left, rWnd.top, wnd_w, wnd_h);
 
 			if (m_pMFVDC) {
-				m_pMFVDC->SetVideoPosition(nullptr, rWnd);
+				m_pMFVDC->SetVideoPosition(nullptr, rVid);
 			}
 		}
 
@@ -11732,7 +11738,12 @@ void CMainFrame::MoveVideoWindow(bool bShowStats/* = false*/, bool bForcedSetVid
 			}
 		}
 
-		m_wndView.SetVideoRect(rWnd);
+		if (GetRenderersSettings().iVideoRenderer == VIDRNDT_EVR) {
+			m_wndView.SetVideoRect(rVid);
+		} else {
+			// A hack to prevent subtitles in the black bars from being erased when moving the player window.
+			m_wndView.SetVideoRect(rWnd);
+		}
 
 		if (bShowStats && rVid.Height() > 0) {
 			CString info;
@@ -14657,6 +14668,7 @@ bool CMainFrame::OpenMediaPrivate(std::unique_ptr<OpenMediaData>& pOMD)
 			m_pVideoWnd->GetClientRect(&Rect);
 			m_pMFVDC->SetVideoWindow(m_pVideoWnd->m_hWnd);
 			m_pMFVDC->SetVideoPosition(nullptr, &Rect);
+			m_pMFVDC->SetAspectRatioMode(MFVideoARMode_None); // to control the frame position for EVR
 
 			m_pPlaybackNotify = m_pMFVDC;
 		}
@@ -16870,6 +16882,13 @@ void CMainFrame::SetSubtitle(ISubStream* pSubStream, int iSubtitleSel/* = -1*/, 
 	}
 
 	if (m_pCAP) {
+		if (CComQIPtr<ISubPicProvider> pSubPicProvider = m_pCurrentSubStream.p) {
+			bool bIsPGS = pSubPicProvider->GetType() == ST_HDMV;
+			if (CComQIPtr<IExFilterConfig> pIExFilterConfig = m_pCAP.p) {
+				pIExFilterConfig->Flt_SetBool("pgs_subtitles", bIsPGS);
+			}
+		}
+
 		m_pCAP->SetSubpicSettings(&s.m_VRSettings.SubpicSets);
 
 		g_bExternalSubtitle = (std::find(m_ExternalSubstreams.cbegin(), m_ExternalSubstreams.cend(), pSubStream) != m_ExternalSubstreams.cend());

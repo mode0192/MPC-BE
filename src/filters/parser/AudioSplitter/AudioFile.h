@@ -1,5 +1,5 @@
 /*
- * (C) 2014-2024 see Authors.txt
+ * (C) 2014-2026 see Authors.txt
  *
  * This file is part of MPC-BE.
  *
@@ -40,6 +40,10 @@ protected:
 	int   m_bitdepth = 0;
 	int   m_channels = 0;
 	DWORD m_layout = 0;
+
+	int   m_block_align = 0;
+	int   m_block_align_samples = 1;
+
 	GUID  m_subtype = GUID_NULL;
 	WORD  m_wFormatTag = 0;
 
@@ -67,7 +71,7 @@ public:
 	virtual HRESULT Open(CBaseSplitterFile* pFile) PURE;
 	virtual REFERENCE_TIME Seek(REFERENCE_TIME rt) PURE;
 	virtual int GetAudioFrame(CPacket* packet, REFERENCE_TIME rtStart) PURE;
-	virtual CString GetName() const PURE;
+	virtual LPCWSTR GetName() const PURE;
 
 	bool ReadApeTag(size_t& size);
 	bool ReadID3Tag(const int64_t size);

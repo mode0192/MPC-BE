@@ -2145,6 +2145,7 @@ CFGManagerCustom::CFGManagerCustom(LPCWSTR pName, LPUNKNOWN pUnk, HWND hWnd, boo
 	if (src[SRC_AIFF] && !IsPreview) {
 		pFGF = DNew CFGFilterInternal<CAudioSourceFilter>(AudioSourceName);
 		pFGF->m_chkbytes.emplace_back(L"0,4,,464F524D,8,4,,41494646"); // 'FORM....AIFF'
+		pFGF->m_chkbytes.emplace_back(L"0,4,,464F524D,8,4,,41494643"); // 'FORM....AIFC'
 		m_source.emplace_back(pFGF);
 	}
 
@@ -2761,10 +2762,11 @@ CFGManagerCustom::CFGManagerCustom(LPCWSTR pName, LPUNKNOWN pUnk, HWND hWnd, boo
 	// Subtitle renderers
 
 	bool VRwithSR =
-		rs.iVideoRenderer == VIDRNDT_MADVR  ||
 		rs.iVideoRenderer == VIDRNDT_EVR_CP ||
 		rs.iVideoRenderer == VIDRNDT_SYNC   ||
-		rs.iVideoRenderer == VIDRNDT_MPCVR;
+		rs.iVideoRenderer == VIDRNDT_MPCVR  ||
+		rs.iVideoRenderer == VIDRNDT_MADVR  ||
+		rs.iVideoRenderer == VIDRNDT_FRANKY;
 
 	switch (s.iSubtitleRenderer) {
 		case SUBRNDT_NONE:
@@ -2926,6 +2928,9 @@ CFGManagerPlayer::CFGManagerPlayer(LPCWSTR pName, LPUNKNOWN pUnk, HWND hWnd, int
 				break;
 			case VIDRNDT_MADVR:
 				CheckAddRenderer(CLSID_madVR, CLSID_madVRAllocatorPresenter, L"madVR Renderer");
+				break;
+			case VIDRNDT_FRANKY:
+				CheckAddRenderer(CLSID_FrankyRenderer, CLSID_FrankyAllocatorPresenter, L"FrankyRenderer");
 				break;
 			case VIDRNDT_NULL_ANY:
 				pFGF = DNew CFGFilterInternal<CNullVideoRenderer>(L"Null Video Renderer (Any)", MERIT64_ABOVE_DSHOW + 2);

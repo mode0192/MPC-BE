@@ -271,8 +271,8 @@ BEGIN
     COMBOBOX        IDC_COMBO2,10,118,109,30,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     GROUPBOX        "Mesto nastavitev",IDC_STATIC,5,135,115,55
     CONTROL         "Windows register",IDC_RADIO4,"Button",BS_AUTORADIOBUTTON | BS_TOP | WS_GROUP,10,148,106,10
-    CONTROL         "Uporabniški profil",IDC_RADIO5,"Button",BS_AUTORADIOBUTTON | BS_TOP,10,161,106,10
-    CONTROL         "Mapa predvajalnika",IDC_RADIO6,"Button",BS_AUTORADIOBUTTON | BS_TOP,10,175,106,10
+    CONTROL         "Uporabniški profil",IDC_RADIO5,"Button",BS_AUTORADIOBUTTON | BS_TOP,10,162,106,10
+    CONTROL         "Mapa predvajalnika",IDC_RADIO6,"Button",BS_AUTORADIOBUTTON | BS_TOP,10,176,106,10
     GROUPBOX        "Zgodovina",IDC_STATIC,124,5,167,128,WS_GROUP
     CONTROL         "Obdrži zgodovino nedavno odprtih datotek",IDC_CHECK1,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,17,156,9
@@ -290,9 +290,9 @@ BEGIN
     CONTROL         "Prikaži naslov za URL med nedavnimi datotekami",IDC_CHECK4,
                     "Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP,129,112,156,17
     GROUPBOX        "Ostalo",IDC_STATIC,124,135,167,55,WS_GROUP
-    CONTROL         "Ikona opravilne vrstice",IDC_CHECK3,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,147,156,9
-    CONTROL         "Onemogoči menijsko izbiro 'Odpri disk'",IDC_CHECK10,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,159,156,9
-    CONTROL         "Obdelaj prioriteto nad običajno",IDC_CHECK9,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,171,156,9
+    CONTROL         "Ikona opravilne vrstice",IDC_CHECK3,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,148,156,9
+    CONTROL         "Onemogoči menijsko izbiro 'Odpri disk'",IDC_CHECK10,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,160,156,9
+    CONTROL         "Obdelaj prioriteto nad običajno",IDC_CHECK9,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,129,172,156,9
     GROUPBOX        "Omrežne časovne omejitve",IDC_STATIC,124,191,167,41,WS_GROUP
     LTEXT           "Povezava:",IDC_STATIC,129,202,96,8
     EDITTEXT        IDC_EDIT2,230,200,29,13,ES_RIGHT | ES_AUTOHSCROLL | ES_NUMBER
@@ -331,8 +331,8 @@ BEGIN
     GROUPBOX        "Predvajanje",IDC_STATIC,5,5,129,60
     CONTROL         "Predvajaj",IDC_RADIO1,"Button",BS_AUTORADIOBUTTON | WS_GROUP,10,17,55,10
     CONTROL         "Ponavljaj",IDC_RADIO2,"Button",BS_AUTORADIOBUTTON,10,32,116,8
-    EDITTEXT        IDC_EDIT1,65,15,20,13,ES_AUTOHSCROLL | ES_NUMBER | WS_GROUP
-    LTEXT           "krat",IDC_STATIC1,90,17,40,8
+    EDITTEXT        IDC_EDIT1,65,17,20,13,ES_AUTOHSCROLL | ES_NUMBER | WS_GROUP
+    LTEXT           "krat",IDC_STATIC1,90,18,40,8
     CONTROL         "Prevrti po koncu predvajanja",IDC_CHECK1,"Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP,10,45,116,18
     GROUPBOX        "Kontrola",IDC_STATIC,5,67,286,54
     LTEXT           "Korak glasnosti:",IDC_STATIC,10,79,108,8
@@ -2612,14 +2612,15 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_PPAGE_OUTPUT_MPCVR  "MPC Video izrisovalnik"
     IDS_PPAGE_OUTPUT_EVR    "Enhanced Video izrisovalnik"
     IDS_PPAGE_OUTPUT_EVR_CUSTOM "Enhanced Video izrisovalnik (custom presenter)"
+    IDS_PPAGE_OUTPUT_SYNC   "Sync Video izrisovalnik"
+    IDS_PPAGE_OUTPUT_MPCVR  "MPC Video izrisovalnik"
     IDS_PPAGE_OUTPUT_DXR    "Haali Video izrisovalnik"
+    IDS_PPAGE_OUTPUT_MADVR  "madVR"
+    IDS_PPAGE_OUTPUT_FRANKY "FrankyRenderer"
     IDS_PPAGE_OUTPUT_NULL_ANY "Null (any)"
     IDS_PPAGE_OUTPUT_NULL_UNCOMP "Null (uncompressed)"
-    IDS_PPAGE_OUTPUT_MADVR  "madVR"
-    IDS_PPAGE_OUTPUT_SYNC   "Sync Video izrisovalnik"
     IDS_PPAGE_OUTPUT_UNAVAILABLEMSG "Izbrani izrisovalnik ni nameščen."
     IDS_REND_NOT_AVAILABLE  "**ni na voljo**"
 END
@@ -3301,13 +3302,14 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_DESC_NULLVR_ANY     "Connects to any video-like media type and will send the incoming samples to nowhere. Use it when you don't need the video display and want to save the cpu from working unnecessarily."
-    IDS_DESC_NULLVR_UNCOMP  "Enako kot normalni Null izrisovalnik, but this will only connect to uncompressed types."
     IDS_DESC_EVR            "Video izrisovalnik with hardware decoding support."
     IDS_DESC_EVR_CP         "Same as the EVR, but with the Allocator-Presenter for subtitling and postprocessing."
-    IDS_DESC_MADVR          "Visoko kvalitetni izrisovalnik, ki zahteva GPU s podporo za D3D9 ali novejše."
     IDS_DESC_EVR_SYNC       "Same as the EVR (CP), but offers several options to synchronize the video frame rate with the display refresh rate to eliminate skipped or duplicated video frames."
     IDS_DESC_MPC_VR         "Video izrisovalnik s podporo za Direct3D 11."
+    IDS_DESC_MADVR          "Visoko kvalitetni izrisovalnik, ki zahteva GPU s podporo za D3D9 ali novejše."
+    IDS_DESC_FRANKY_VR      "libplacebo based renderer."
+    IDS_DESC_NULLVR_ANY     "Connects to any video-like media type and will send the incoming samples to nowhere. Use it when you don't need the video display and want to save the cpu from working unnecessarily."
+    IDS_DESC_NULLVR_UNCOMP  "Enako kot normalni Null izrisovalnik, but this will only connect to uncompressed types."
 END
 
 STRINGTABLE

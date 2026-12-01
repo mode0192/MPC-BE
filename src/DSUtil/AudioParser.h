@@ -1,5 +1,5 @@
 /*
- * (C) 2011-2025 see Authors.txt
+ * (C) 2011-2026 see Authors.txt
  *
  * This file is part of MPC-BE.
  *
@@ -107,7 +107,7 @@ int ParseMPAHeader         (const BYTE* buf, audioframe_t* audioframe = nullptr)
 // need >= 4 bytes
 int ParseMPEG1Header       (const BYTE* buf, MPEG1WAVEFORMAT* mpeg1wf);
 
-// need >= 4 bytes (experimental)
+// need >= 4 bytes
 int ParseMP3Header         (const BYTE* buf, MPEGLAYER3WAVEFORMAT* mp3wf);
 
 // need >= 7 bytes, param1 = bitrate
@@ -131,7 +131,7 @@ int ParseDTSHDHeader       (const BYTE* buf, const int buffsize = 0, audioframe_
 
 // need >= 4 bytes, param1 = bitdepth, param2 = bytes per frame
 int ParseHdmvLPCMHeader    (const BYTE* buf, audioframe_t* audioframe = nullptr);
-void GetDTSHDDescription   (BYTE profile, CStringW& description);
+LPCWSTR GetDTSHDDescription(const BYTE profile);
 
 // need >= 7 bytes, param1 = header size, param2 = MPEG-4 Audio Object Type
 int ParseADTSAACHeader     (const BYTE* buf, audioframe_t* audioframe = nullptr);
