@@ -25,7 +25,18 @@ on:
       - include/Version.h
 
 jobs:
+  rate-timeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      - name: Test playback-rate clock mapping
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -Isrc/filters/renderer/MpcAudioRenderer tests/PlaybackRateTimelineTests.cpp -o rate-timeline-tests
+          ./rate-timeline-tests
   build:
+    needs: rate-timeline
     runs-on: windows-2022
     timeout-minutes: 60
 

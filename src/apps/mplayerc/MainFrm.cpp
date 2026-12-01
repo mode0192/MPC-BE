@@ -67,6 +67,7 @@
 #include "filters/parser/MatroskaSplitter/IMatroskaSplitter.h"
 #include "filters/switcher/AudioSwitcher/AudioSwitcher.h"
 #include "filters/transform/MPCVideoDec/MPCVideoDec.h"
+#include "filters/renderer/MpcAudioRenderer/IMpcAudioRenderer.h"
 #include "filters/filters/InternalPropertyPage.h"
 #include <filters/renderer/VideoRenderers/IPinHook.h>
 #include "filters/ffmpeg_link_fix.h"
@@ -138,6 +139,17 @@ public:
 	}
 };
 
+
+// Only the active graph reference clock may drive a no-flush rate change.
+static CComQIPtr<IMpcAudioRendererRateControl> GetDynamicRateController(IGraphBuilder2* builder)
+{
+	CComQIPtr<IMediaFilter> graph(builder);
+	CComPtr<IReferenceClock> clock;
+	if (graph && SUCCEEDED(graph->GetSyncSource(&clock)) && clock) {
+		return CComQIPtr<IMpcAudioRendererRateControl>(clock.p);
+	}
+	return {};
+}
 
 static LPCWSTR s_strPlayerTitle = "MPC-BE "
 #ifdef _WIN64
@@ -3229,6 +3241,52 @@ LRESULT CMainFrame::OnGraphNotify(WPARAM wParam, LPARAM lParam)
 			case EC_ERRORABORT:
 				DLog(L"OnGraphNotify: EC_ERRORABORT -> hr = %08x", (HRESULT)evParam1);
 				break;
+			case EC_MPC_AUDIO_RATE_FALLBACK: {
+				// A rare device/filter failure requires a real graph rate change.
+				// Check that the event is still relevant: a later user command
+				// may already have returned the graph to its ordinary rate path.
+				if (m_eMediaLoadState == MLS_LOADED && GetPlaybackMode() == PM_FILE && m_pMS) {
+					auto controller = GetDynamicRateController(m_pGB.p);
+					BOOL needed = FALSE;
+					if (controller && SUCCEEDED(controller->NeedsRateFallback(&needed)) && needed) {
+						DLog(L"OnGraphNotify: recovering from dynamic rate failure (0x%08x)", (HRESULT)evParam1);
+						if (FAILED(m_pMS->SetRate(m_PlaybackRate))) {
+							double graphRate = 1.0;
+							if (SUCCEEDED(m_pMS->GetRate(&graphRate)) && std::isfinite(graphRate) && graphRate > 0.0) {
+								m_PlaybackRate = graphRate;
+							} else {
+								m_PlaybackRate = 1.0;
+							}
+							// Some graphs reject the rate before forwarding SetRate to
+							// the audio renderer. In that case, stop before explicitly
+							// returning its clock to the graph's actual rate.
+							if (SUCCEEDED(controller->NeedsRateFallback(&needed)) && needed && m_pMC) {
+								const auto state = GetMediaState();
+								REFERENCE_TIME position = 0;
+								const bool havePosition = SUCCEEDED(m_pMS->GetCurrentPosition(&position));
+								if (SUCCEEDED(m_pMC->Stop())) {
+									CComQIPtr<IMediaSeeking> rendererSeeking(controller.p);
+									if (rendererSeeking) {
+										rendererSeeking->SetRate(m_PlaybackRate);
+									}
+									if (havePosition) {
+										m_pMS->SetPositions(&position, AM_SEEKING_AbsolutePositioning, nullptr, AM_SEEKING_NoPositioning);
+									}
+									if (state == State_Running) {
+										m_pMC->Run();
+									} else if (state == State_Paused) {
+										m_pMC->Pause();
+									}
+								}
+							}
+							CString speed;
+							speed.Format(ResStr(IDS_OSD_SPEED), Rate2String(m_PlaybackRate));
+							m_OSD.DisplayMessage(OSD_TOPRIGHT, speed);
+						}
+					}
+				}
+				break;
+			}
 			case EC_BUFFERING_DATA:
 				DLog(L"OnGraphNotify: EC_BUFFERING_DATA -> %Id, %Id", evParam1, evParam2);
 
@@ -3808,7 +3866,7 @@ bool CMainFrame::CancelLeftLongPressSpeed(bool bRestoreRate)
 		HRESULT hr = E_FAIL;
 		if (GetPlaybackMode() == PM_FILE) {
 			if (m_pMS) {
-				hr = m_pMS->SetRate(m_leftLongPressSpeedPreviousRate);
+				hr = SetFilePlaybackRate(m_leftLongPressSpeedPreviousRate);
 			}
 		} else if (GetPlaybackMode() == PM_DVD) {
 			if (m_pDVDC) {
@@ -8894,6 +8952,20 @@ void CMainFrame::OnUpdateGoto(CCmdUI* pCmdUI)
 }
 
 
+HRESULT CMainFrame::SetFilePlaybackRate(double rate)
+{
+	// A clock-owned rate controller keeps the graph's timestamp domain
+	// unchanged while synchronizing the new audio tempo and video clock.
+	// Never bypass IMediaSeeking for a graph that cannot do this safely.
+	if (m_pGB && GetMediaState() == State_Running) {
+		auto controller = GetDynamicRateController(m_pGB.p);
+		if (controller && SUCCEEDED(controller->SetDynamicRate(rate))) {
+			return S_OK;
+		}
+	}
+	return m_pMS ? m_pMS->SetRate(rate) : E_POINTER;
+}
+
 void CMainFrame::SetPlayingRate(double rate)
 {
 	if (m_eMediaLoadState != MLS_LOADED || m_bIsLiveOnline) {
@@ -8912,7 +8984,7 @@ void CMainFrame::SetPlayingRate(double rate)
 			if (GetMediaState() != State_Running) {
 				SendMessageW(WM_COMMAND, ID_PLAY_PLAY);
 			}
-			hr = m_pMS->SetRate(rate);
+			hr = SetFilePlaybackRate(rate);
 		}
 	} else if (GetPlaybackMode() == PM_DVD) {
 		if (GetMediaState() != State_Running) {
@@ -8954,7 +9026,7 @@ void CMainFrame::OnPlayChangeRate(UINT nID)
 		} else if (nID == ID_PLAY_DECRATE) {
 			PlaybackRate = GetPreviousRate(m_PlaybackRate, s.nSpeedStep);
 		}
-		hr = m_pMS->SetRate(PlaybackRate);
+		hr = SetFilePlaybackRate(PlaybackRate);
 	}
 	else if (GetPlaybackMode() == PM_DVD) {
 		if (nID == ID_PLAY_INCRATE) {
@@ -9014,7 +9086,7 @@ void CMainFrame::OnPlayResetRate()
 		HRESULT hr = E_FAIL;
 
 		if (GetPlaybackMode() == PM_FILE) {
-			hr = m_pMS->SetRate(1.0);
+			hr = SetFilePlaybackRate(1.0);
 		} else if (GetPlaybackMode() == PM_DVD) {
 			hr = m_pDVDC->PlayForwards(1.0, DVD_CMD_FLAG_Block, nullptr);
 		}

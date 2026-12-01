@@ -20,6 +20,8 @@
 
 #pragma once
 
+#include <atomic>
+
 #include <ExtLib/BaseClasses/streams.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
@@ -49,7 +51,9 @@ class __declspec(uuid("601D2A2B-9CDE-40bd-8650-0485E3522727"))
 	, public IAMStreamSelect
 	, public ISpecifyPropertyPages2
 	, public IMpcAudioRendererFilter
+	, public IMpcAudioRendererRateControl
 {
+	CCritSec          m_csTempo;
 	CCritSec          m_csResampler;
 	CCritSec          m_csRender;
 	CCritSec          m_csProps;
@@ -62,7 +66,7 @@ class __declspec(uuid("601D2A2B-9CDE-40bd-8650-0485E3522727"))
 	std::unique_ptr<CPacket> m_CurrentPacket;
 	UINT32            m_nSampleOffset;
 
-	REFERENCE_TIME    m_rtStartTime;
+	std::atomic<REFERENCE_TIME> m_rtStartTime;
 	REFERENCE_TIME    m_rtNextRenderedSampleTime;
 	REFERENCE_TIME    m_rtLastReceivedSampleTimeEnd;
 	REFERENCE_TIME    m_rtLastQueuedSampleTimeEnd;
@@ -93,7 +97,7 @@ public:
 
 	HRESULT EndFlush() override;
 
-	void NewSegment();
+	void NewSegment(bool newStream = false);
 	void Flush();
 
 	size_t WasapiQueueSize();
@@ -193,13 +197,16 @@ public:
 	STDMETHODIMP_(BOOL)           GetPauseKeepActive() override;
 	STDMETHODIMP_(float)          GetLowLatencyMS() override;
 
+	STDMETHODIMP SetDynamicRate(double rate) override;
+	STDMETHODIMP NeedsRateFallback(BOOL* needed) override;
+
 	// CMpcAudioRenderer
 private:
 	WAVEFORMATEX*    m_pWaveFormatExInput;
 	WAVEFORMATEX*    m_pWaveFormatExOutput;
 	CAudioSyncClock* m_pSyncClock;
 
-	double m_dRate;
+	std::atomic<double> m_dRate;
 	long   m_lVolume;
 	long   m_lBalance;
 	double m_dVolumeFactor;
@@ -213,8 +220,25 @@ private:
 	REFERENCE_TIME m_rtNextFilteredSampleTime = INVALID_TIME;
 	REFERENCE_TIME m_rtFilteredSampleTimeOffset = 0;
 	CAudioFilter m_AudioFilter;
-	HRESULT SetupAudioFilter();
+	HRESULT SetupAudioFilter(double rate);
 	void FlushAudioFilter();
+
+	// The graph rate remains fixed. The audio thread applies requests at
+	// output boundaries, and the reference clock follows the audible rate.
+	std::atomic<double> m_requestedDynamicRate{0.0};
+	std::atomic<bool> m_dynamicRateReady{false};
+	std::atomic<bool> m_dynamicFallbackPending{false};
+	double m_dynamicTempoRate = 0.0;
+	REFERENCE_TIME m_rtDynamicOutputNext = INVALID_TIME;
+	REFERENCE_TIME m_rtDynamicOutputAnchor = INVALID_TIME;
+	LONGLONG m_dynamicOutputFrames = 0;
+	REFERENCE_TIME m_rtDynamicInputNext = INVALID_TIME;
+	bool m_dynamicDiscontinuity = false;
+	void ResetDynamicAudio(bool resetTimeline);
+	HRESULT ProcessDynamicAudio(std::unique_ptr<CPacket>& packet);
+	void QueueDynamicPacket(std::unique_ptr<CPacket>& packet);
+	HRESULT DrainDynamicTempo();
+	void RequestDynamicRateFallback(HRESULT reason);
 
 	CDitherInt16 m_DitherInt16;
 
@@ -273,7 +297,7 @@ private:
 	BOOL               m_bDummyChannels;
 	BOOL               m_bPauseKeepActive;
 	uint32_t           m_nWhiteNoiseSeed;
-	FILTER_STATE       m_filterState;
+	std::atomic<FILTER_STATE> m_filterState;
 	float              m_fLowLatencyMS;
 
 	CComPtr<IMMDeviceEnumerator> m_pMMDeviceEnumerator;

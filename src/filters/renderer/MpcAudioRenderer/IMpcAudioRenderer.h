@@ -77,3 +77,12 @@ public IUnknown {
 	STDMETHOD_(BOOL, GetPauseKeepActive()) PURE;
 	STDMETHOD_(float, GetLowLatencyMS()) PURE;
 };
+
+// Optional no-flush rate control. Kept separate from the existing settings ABI.
+// A new IID distinguishes this contract from the initial experimental interface.
+constexpr long EC_MPC_AUDIO_RATE_FALLBACK = EC_USER + 0x4D50;
+interface __declspec(uuid("E3CF154A-7DB8-4FD2-A5A3-8E88648A6B37"))
+IMpcAudioRendererRateControl : public IUnknown {
+	STDMETHOD(SetDynamicRate(double rate)) PURE;
+	STDMETHOD(NeedsRateFallback(BOOL* needed)) PURE;
+};

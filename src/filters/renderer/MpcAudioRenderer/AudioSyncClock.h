@@ -21,6 +21,7 @@
 #pragma once
 
 #include <AudioClient.h>
+#include "PlaybackRateTimeline.h"
 
 #define OneMillisecond 10000
 
@@ -28,17 +29,40 @@ class CAudioSyncClock: public CBaseReferenceClock
 {
 public:
 	CAudioSyncClock(LPUNKNOWN pUnk, HRESULT* phr);
+	~CAudioSyncClock() override;
 
 	DECLARE_IUNKNOWN
 
 	REFERENCE_TIME GetPrivateTime() override;
+	REFERENCE_TIME GetPhysicalTime();
+
+	bool SupportsDynamicRate() const { return m_hRateAdviseThread != nullptr; }
+	REFERENCE_TIME ResumeRateTimeline(REFERENCE_TIME graphStart);
+	void PauseRateTimeline();
+	REFERENCE_TIME ResetRateTimeline();
+	bool SchedulePlaybackRate(REFERENCE_TIME physical, REFERENCE_TIME media, double rate);
+	REFERENCE_TIME ToPhysicalStreamTime(REFERENCE_TIME media);
 
 	void Slave(IAudioClock* pAudioClock, const REFERENCE_TIME audioStart);
 	void UnSlave();
-	const bool IsSlave() const { return m_pAudioClock != nullptr; }
+	bool IsSlave();
 	void OffsetAudioClock(const REFERENCE_TIME offsetTime);
 
 private:
+	CAudioSyncClock(LPUNKNOWN pUnk, HRESULT* phr, CAMSchedule* schedule);
+	static CAMSchedule* CreateRateSchedule();
+	static DWORD WINAPI RateAdviseThread(LPVOID context);
+	DWORD RateAdviseLoop();
+
+	bool m_ownsRateSchedule = false;
+	HANDLE m_hRateAdviseStop = nullptr;
+	HANDLE m_hRateAdviseThread = nullptr;
+	PlaybackRateTimeline m_rateTimeline;
+	bool m_rateTimelineRunning = false;
+	REFERENCE_TIME m_physicalOrigin = 0;
+	REFERENCE_TIME m_graphOrigin = 0;
+	REFERENCE_TIME m_referenceOffset = 0;
+
 	IAudioClock* m_pAudioClock = nullptr;
 	REFERENCE_TIME m_audioStart = 0;
 	REFERENCE_TIME m_audioOffset = 0;

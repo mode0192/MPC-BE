@@ -73,7 +73,8 @@ public:
 
 	HRESULT Push(const std::unique_ptr<CPacket>& p);
 	HRESULT Push(const REFERENCE_TIME time_start, BYTE* pData, const size_t size);
-	void PushEnd();
+	HRESULT PushEnd();
+	static HRESULT EndOfStream() { return HRESULT_FROM_WIN32(ERROR_HANDLE_EOF); }
 
 	HRESULT Pull(std::unique_ptr<CPacket>& p);
 	HRESULT Pull(REFERENCE_TIME& time_start, CSimpleBuffer<float>& simpleBuffer, unsigned& allsamples);
