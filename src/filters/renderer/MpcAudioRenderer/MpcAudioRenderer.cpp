@@ -541,6 +541,7 @@ HRESULT CMpcAudioRenderer::SetMediaType(const CMediaType *pmt)
 	CheckPointer(pwf, VFW_E_TYPE_NOT_ACCEPTED);
 
 	DLog(L"CMpcAudioRenderer::SetMediaType()");
+	m_dynamicRateReady.store(false);
 
 	if (!pwf->nBlockAlign || !pwf->wBitsPerSample) {
 		DLog(L"CMpcAudioRenderer::SetMediaType() : Invalid input format");
@@ -792,6 +793,7 @@ STDMETHODIMP CMpcAudioRenderer::Stop()
 {
 	DLog(L"CMpcAudioRenderer::Stop()");
 
+	m_dynamicRateReady.store(false);
 	m_pSyncClock->PauseRateTimeline();
 	m_pSyncClock->UnSlave();
 
@@ -813,6 +815,7 @@ STDMETHODIMP CMpcAudioRenderer::Pause()
 {
 	DLog(L"CMpcAudioRenderer::Pause()");
 
+	m_dynamicRateReady.store(false);
 	m_pSyncClock->PauseRateTimeline();
 	m_pSyncClock->UnSlave();
 
@@ -964,13 +967,17 @@ STDMETHODIMP CMpcAudioRenderer::SetRate(double dRate)
 {
 	CAutoLock cInterfaceLock(&m_InterfaceLock);
 
-	if (dRate < 0.25 || dRate > 16.0 || m_bIsBitstream) {
-		return VFW_E_UNSUPPORTED_AUDIO;
-	}
-
+	CAutoLock cTempoLock(&m_csTempo);
+	m_dynamicRateReady.store(false);
+	m_dynamicFallbackPending.store(false);
+	// Leave the dynamic path even when the ordinary rate request is rejected,
+	// for example after switching to a compressed bitstream audio track.
 	if (m_requestedDynamicRate.exchange(0.0) != 0.0) {
 		FlushAudioFilter();
 		ResetDynamicAudio(true);
+	}
+	if (!std::isfinite(dRate) || dRate < 0.25 || dRate > 16.0 || m_bIsBitstream) {
+		return VFW_E_UNSUPPORTED_AUDIO;
 	}
 	m_dRate = dRate;
 	return S_OK;
@@ -980,15 +987,12 @@ STDMETHODIMP CMpcAudioRenderer::SetDynamicRate(double rate)
 {
 	CAutoLock cInterfaceLock(&m_InterfaceLock);
 
-	// This first no-flush path is limited to decoded PCM, a running audio
-	// clock and the common speed range. Other graphs use normal SetRate.
+	// The receive thread publishes capability only after a valid PCM sample.
+	// Do not read mutable WASAPI pointers or audio format data on the UI thread.
 	if (!std::isfinite(rate) || rate < 0.5 || rate > 2.0
 			|| m_dRate < 0.5 || m_dRate > 2.0
-			|| m_filterState != State_Running || m_bIsBitstream || m_bDVDPlayback
-			|| m_bNeedReinitialize || m_bNeedReinitializeFull
-			|| !m_pRenderClient || !m_pSyncClock->IsSlave()
-			|| !m_pSyncClock->SupportsDynamicRate()
-			|| m_output_params.sf == SAMPLE_FMT_NONE || m_output_params.sf == SAMPLE_FMT_DSD) {
+			|| m_State != State_Running || !m_dynamicRateReady.load()
+			|| m_dynamicFallbackPending.load()) {
 		return E_NOTIMPL;
 	}
 
@@ -997,6 +1001,24 @@ STDMETHODIMP CMpcAudioRenderer::SetDynamicRate(double rate)
 		DLog(L"CMpcAudioRenderer::SetDynamicRate() - requested %.3f", rate);
 	}
 	return S_OK;
+}
+
+STDMETHODIMP CMpcAudioRenderer::NeedsRateFallback(BOOL* needed)
+{
+	CheckPointer(needed, E_POINTER);
+	*needed = m_dynamicFallbackPending.load() ? TRUE : FALSE;
+	return S_OK;
+}
+
+void CMpcAudioRenderer::RequestDynamicRateFallback(HRESULT reason)
+{
+	m_dynamicRateReady.store(false);
+	if (m_requestedDynamicRate.load() != 0.0 && !m_dynamicFallbackPending.exchange(true)) {
+		DLog(L"CMpcAudioRenderer::RequestDynamicRateFallback() - 0x%08x", reason);
+		// The application must change the graph rate from its control thread,
+		// never while a streaming thread owns a renderer/receive lock.
+		NotifyEvent(EC_MPC_AUDIO_RATE_FALLBACK, reason, 0);
+	}
 }
 
 STDMETHODIMP CMpcAudioRenderer::GetRate(double* pdRate)
@@ -1517,7 +1539,7 @@ HRESULT CMpcAudioRenderer::Transform(IMediaSample *pMediaSample)
 	};
 
 	const DWORD result = WaitForMultipleObjects(3, handles, FALSE, INFINITE);
-	if (result == WAIT_OBJECT_0 || result == WAIT_OBJECT_0 + 1) {
+	if (result != WAIT_OBJECT_0 + 2) {
 		// m_hStopRenderThreadEvent, m_FlushEvent
 		return S_FALSE;
 	}
@@ -1731,39 +1753,49 @@ HRESULT CMpcAudioRenderer::Transform(IMediaSample *pMediaSample)
 		}
 	}
 
-	if (m_requestedDynamicRate.load() != 0.0 && !m_bIsBitstream) {
-		hr = ProcessDynamicAudio(p);
-		if (FAILED(hr)) {
-			DLog(L"CMpcAudioRenderer::Transform() - dynamic tempo processing failed (0x%08x)", hr);
-			return hr;
-		}
-	} else if (m_dRate != 1.0 && !m_bIsBitstream) {
-		hr = SetupAudioFilter(m_dRate);
+	{
+		CAutoLock cTempoLock(&m_csTempo);
+		if (m_requestedDynamicRate.load() != 0.0) {
+			if (m_dynamicFallbackPending.load()) {
+				return S_FALSE;
+			}
+			if (m_bIsBitstream || m_output_params.sf == SAMPLE_FMT_NONE || m_output_params.sf == SAMPLE_FMT_DSD) {
+				RequestDynamicRateFallback(VFW_E_UNSUPPORTED_AUDIO);
+				return S_FALSE;
+			}
+			hr = ProcessDynamicAudio(p);
+			if (FAILED(hr)) {
+				RequestDynamicRateFallback(hr);
+				return S_FALSE;
+			}
+		} else if (m_dRate != 1.0 && !m_bIsBitstream) {
+			hr = SetupAudioFilter(m_dRate);
 
-		if (SUCCEEDED(hr)) {
-			hr = m_AudioFilter.Push(p);
 			if (SUCCEEDED(hr)) {
-				if (m_rtNextFilteredSampleTime != INVALID_TIME) {
-					const auto rtTimeDelta = p->rtStart - m_rtNextFilteredSampleTime;
-					if (std::abs(rtTimeDelta) > 200) {
-						m_rtFilteredSampleTimeOffset += rtTimeDelta;
-#if defined(DEBUG_OR_LOG) && DBGLOG_LEVEL
-						DLog(L"CMpcAudioRenderer::Transform() - Discontinuity detected while filtering, we are correcting timestamp by %I64d", rtTimeDelta);
-#endif
+				hr = m_AudioFilter.Push(p);
+				if (SUCCEEDED(hr)) {
+					if (m_rtNextFilteredSampleTime != INVALID_TIME) {
+						const auto rtTimeDelta = p->rtStart - m_rtNextFilteredSampleTime;
+						if (std::abs(rtTimeDelta) > 200) {
+							m_rtFilteredSampleTimeOffset += rtTimeDelta;
+	#if defined(DEBUG_OR_LOG) && DBGLOG_LEVEL
+							DLog(L"CMpcAudioRenderer::Transform() - Discontinuity detected while filtering, we are correcting timestamp by %I64d", rtTimeDelta);
+	#endif
+						}
+					}
+
+					m_rtNextFilteredSampleTime = p->rtStart + SamplesToTime(p->size() / m_pWaveFormatExOutput->nBlockAlign, m_pWaveFormatExOutput) / m_dRate;
+
+					while (SUCCEEDED(m_AudioFilter.Pull(p))) {
+						p->rtStart += m_rtFilteredSampleTimeOffset;
+						p->rtStop += m_rtFilteredSampleTimeOffset;
+						PushToQueue(p);
 					}
 				}
-
-				m_rtNextFilteredSampleTime = p->rtStart + SamplesToTime(p->size() / m_pWaveFormatExOutput->nBlockAlign, m_pWaveFormatExOutput) / m_dRate;
-
-				while (SUCCEEDED(m_AudioFilter.Pull(p))) {
-					p->rtStart += m_rtFilteredSampleTimeOffset;
-					p->rtStop += m_rtFilteredSampleTimeOffset;
-					PushToQueue(p);
-				}
 			}
+		} else {
+			PushToQueue(p);
 		}
-	} else {
-		PushToQueue(p);
 	}
 
 	if (!m_bIsAudioClientStarted) {
@@ -1771,6 +1803,10 @@ HRESULT CMpcAudioRenderer::Transform(IMediaSample *pMediaSample)
 		StartAudioClient();
 	}
 
+	m_dynamicRateReady.store(m_filterState == State_Running && !m_bIsBitstream && !m_bDVDPlayback
+		&& !m_bNeedReinitialize && !m_bNeedReinitializeFull && !m_dynamicFallbackPending.load()
+		&& m_bIsAudioClientStarted && m_pSyncClock->SupportsDynamicRate() && m_pSyncClock->IsSlave()
+		&& m_output_params.sf != SAMPLE_FMT_NONE && m_output_params.sf != SAMPLE_FMT_DSD);
 	return S_OK;
 }
 
@@ -1854,6 +1890,8 @@ void CMpcAudioRenderer::ResetDynamicAudio(bool resetTimeline)
 {
 	m_dynamicTempoRate = 0.0;
 	m_rtDynamicOutputNext = INVALID_TIME;
+	m_rtDynamicOutputAnchor = INVALID_TIME;
+	m_dynamicOutputFrames = 0;
 	m_rtDynamicInputNext = INVALID_TIME;
 	m_dynamicDiscontinuity = false;
 	if (resetTimeline) {
@@ -1870,23 +1908,29 @@ void CMpcAudioRenderer::QueueDynamicPacket(std::unique_ptr<CPacket>& packet)
 		return;
 	}
 	packet->rtStart = m_rtDynamicOutputNext;
-	packet->rtStop = packet->rtStart + SamplesToTime(packet->size() / m_pWaveFormatExOutput->nBlockAlign, m_pWaveFormatExOutput);
+	m_dynamicOutputFrames += packet->size() / m_pWaveFormatExOutput->nBlockAlign;
+	packet->rtStop = m_rtDynamicOutputAnchor + SamplesToTime(m_dynamicOutputFrames, m_pWaveFormatExOutput);
 	m_rtDynamicOutputNext = packet->rtStop;
 	packet->bDiscontinuity = m_dynamicDiscontinuity;
 	m_dynamicDiscontinuity = false;
 	PushToQueue(packet);
 }
 
-void CMpcAudioRenderer::DrainDynamicTempo()
+HRESULT CMpcAudioRenderer::DrainDynamicTempo()
 {
-	if (m_AudioFilter.IsInitialized()) {
-		m_AudioFilter.PushEnd();
-		std::unique_ptr<CPacket> out;
-		while (SUCCEEDED(m_AudioFilter.Pull(out))) {
-			QueueDynamicPacket(out);
-		}
-		FlushAudioFilter();
+	if (!m_AudioFilter.IsInitialized()) {
+		return S_OK;
 	}
+	HRESULT hr = m_AudioFilter.PushEnd();
+	if (FAILED(hr)) {
+		return hr;
+	}
+	std::unique_ptr<CPacket> out;
+	while (SUCCEEDED(hr = m_AudioFilter.Pull(out))) {
+		QueueDynamicPacket(out);
+	}
+	FlushAudioFilter();
+	return hr == CAudioFilter::EndOfStream() ? S_OK : hr;
 }
 
 HRESULT CMpcAudioRenderer::ProcessDynamicAudio(std::unique_ptr<CPacket>& packet)
@@ -1901,26 +1945,39 @@ HRESULT CMpcAudioRenderer::ProcessDynamicAudio(std::unique_ptr<CPacket>& packet)
 	if (m_rtDynamicOutputNext == INVALID_TIME) {
 		// Preserve the tail of the old, fixed-rate tempo filter, if any.
 		if (m_AudioFilter.IsInitialized()) {
-			m_AudioFilter.PushEnd();
+			HRESULT hr = m_AudioFilter.PushEnd();
+			if (FAILED(hr)) {
+				return hr;
+			}
 			std::unique_ptr<CPacket> out;
-			while (SUCCEEDED(m_AudioFilter.Pull(out))) {
+			while (SUCCEEDED(hr = m_AudioFilter.Pull(out))) {
 				out->rtStart += m_rtFilteredSampleTimeOffset;
 				out->rtStop += m_rtFilteredSampleTimeOffset;
 				PushToQueue(out);
 			}
 			FlushAudioFilter();
+			if (hr != CAudioFilter::EndOfStream()) {
+				return hr;
+			}
 		}
 		m_rtDynamicOutputNext = m_rtLastQueuedSampleTimeEnd
 			? m_rtLastQueuedSampleTimeEnd : std::max<REFERENCE_TIME>(0, m_pSyncClock->ToPhysicalStreamTime(mediaStart));
+		m_rtDynamicOutputAnchor = m_rtDynamicOutputNext;
+		m_dynamicOutputFrames = 0;
 		m_dynamicDiscontinuity = true;
 	}
 
 	if (requested != m_dynamicTempoRate || discontinuity) {
 		// Drain instead of flushing: all old-rate PCM is queued before the
 		// new rate takes effect, without discarding decoded media or seeking.
-		DrainDynamicTempo();
+		const HRESULT drain = DrainDynamicTempo();
+		if (FAILED(drain)) {
+			return drain;
+		}
 		if (discontinuity) {
 			m_rtDynamicOutputNext = std::max(m_rtDynamicOutputNext, m_pSyncClock->ToPhysicalStreamTime(mediaStart));
+			m_rtDynamicOutputAnchor = m_rtDynamicOutputNext;
+			m_dynamicOutputFrames = 0;
 			m_dynamicDiscontinuity = true;
 		}
 		m_dynamicTempoRate = requested;
@@ -1945,15 +2002,15 @@ HRESULT CMpcAudioRenderer::ProcessDynamicAudio(std::unique_ptr<CPacket>& packet)
 		return S_OK;
 	}
 	packet->rtStart = mediaStart;
-	const auto hr = m_AudioFilter.Push(packet);
+	HRESULT hr = m_AudioFilter.Push(packet);
 	if (FAILED(hr)) {
 		return hr;
 	}
 	std::unique_ptr<CPacket> out;
-	while (SUCCEEDED(m_AudioFilter.Pull(out))) {
+	while (SUCCEEDED(hr = m_AudioFilter.Pull(out))) {
 		QueueDynamicPacket(out);
 	}
-	return S_OK;
+	return hr == E_PENDING ? S_OK : hr;
 }
 
 HRESULT CMpcAudioRenderer::GetAudioDevice(const BOOL bForceUseDefaultDevice)
@@ -2075,6 +2132,7 @@ HRESULT CMpcAudioRenderer::CheckAudioClient(const WAVEFORMATEX *pWaveFormatEx)
 	CAutoLock cRenderLock(&m_csRender);
 
 	DLog(L"CMpcAudioRenderer::CheckAudioClient()");
+	m_dynamicRateReady.store(false);
 
 	BOOL bForceUseDefaultDevice = FALSE;
 
@@ -2329,8 +2387,16 @@ again:
 		}
 	}
 
-	if (SUCCEEDED(hr)) {
-		FlushAudioFilter();
+	{
+		CAutoLock cTempoLock(&m_csTempo);
+		if (m_requestedDynamicRate.load() != 0.0) {
+			// A format/device change can invalidate both the tempo filter and
+			// queued clock boundaries. Recover through the ordinary rate path.
+			RequestDynamicRateFallback(FAILED(hr) ? hr : VFW_E_WRONG_STATE);
+		}
+		if (SUCCEEDED(hr)) {
+			FlushAudioFilter();
+		}
 	}
 
 	m_bs2b_active = false;
@@ -2586,6 +2652,7 @@ HRESULT CMpcAudioRenderer::CreateRenderClient(WAVEFORMATEX *pWaveFormatEx, const
 
 	if (!m_bReleased) {
 		WasapiFlush();
+		CAutoLock cTempoLock(&m_csTempo);
 		if (m_requestedDynamicRate.load() != 0.0) {
 			FlushAudioFilter();
 			ResetDynamicAudio(false);
@@ -3320,10 +3387,13 @@ HRESULT CMpcAudioRenderer::EndFlush()
 {
 	CAutoLock cRenderLock(&m_csRender);
 
-	WasapiFlush();
-
-	FlushAudioFilter();
-	ResetDynamicAudio(false);
+	m_dynamicRateReady.store(false);
+	{
+		CAutoLock cTempoLock(&m_csTempo);
+		WasapiFlush();
+		FlushAudioFilter();
+		ResetDynamicAudio(false);
+	}
 
 	HRESULT hr = CBaseRenderer::EndFlush();
 
@@ -3337,6 +3407,8 @@ void CMpcAudioRenderer::NewSegment(bool newStream)
 	DLog(L"CMpcAudioRenderer::NewSegment()");
 
 	if (newStream) {
+		m_dynamicRateReady.store(false);
+		CAutoLock cTempoLock(&m_csTempo);
 		if (m_requestedDynamicRate.load() != 0.0) {
 			FlushAudioFilter();
 		}
@@ -3357,6 +3429,7 @@ void CMpcAudioRenderer::NewSegment(bool newStream)
 
 void CMpcAudioRenderer::Flush()
 {
+	m_dynamicRateReady.store(false);
 	if (m_bDVDPlayback) {
 		m_pSyncClock->UnSlave();
 	}
@@ -3372,62 +3445,77 @@ size_t CMpcAudioRenderer::WasapiQueueSize()
 
 void CMpcAudioRenderer::WaitFinish()
 {
-	if (!m_bIsBitstream && m_input_params.samplerate != m_output_params.samplerate) {
-		int out_samples = m_Resampler.CalcOutSamples(0);
-		if (out_samples > 0 && m_pWaveFormatExOutput) {
-			REFERENCE_TIME rtStart = m_requestedDynamicRate.load() != 0.0 && m_rtDynamicInputNext != INVALID_TIME
-				? m_rtDynamicInputNext : m_rtNextRenderedSampleTime;
-			for (;;) {
-				BYTE* buff = DNew BYTE[out_samples * m_output_params.channels * get_bytes_per_sample(m_output_params.sf)];
-				out_samples = m_Resampler.Receive(buff, out_samples);
-				if (out_samples) {
-					std::unique_ptr<CPacket> p(DNew CPacket());
-					p->rtStart = rtStart;
-					p->rtStop  = rtStart + SamplesToTime(out_samples, m_pWaveFormatExOutput);
-					p->SetData(buff, out_samples * m_output_params.channels * get_bytes_per_sample(m_output_params.sf));
+	m_dynamicRateReady.store(false);
+	{
+		CAutoLock cTempoLock(&m_csTempo);
+		// A request arriving just before EOF must not reinterpret the tail
+		// of a legacy filter using an uninitialized dynamic output anchor.
+		const bool dynamicStarted = m_rtDynamicOutputAnchor != INVALID_TIME;
+		if (!m_bIsBitstream && m_input_params.samplerate != m_output_params.samplerate) {
+			int out_samples = m_Resampler.CalcOutSamples(0);
+			if (out_samples > 0 && m_pWaveFormatExOutput) {
+				REFERENCE_TIME rtStart = dynamicStarted && m_rtDynamicInputNext != INVALID_TIME
+					? m_rtDynamicInputNext : m_rtNextRenderedSampleTime;
+				for (;;) {
+					BYTE* buff = DNew BYTE[out_samples * m_output_params.channels * get_bytes_per_sample(m_output_params.sf)];
+					out_samples = m_Resampler.Receive(buff, out_samples);
+					if (out_samples) {
+						std::unique_ptr<CPacket> p(DNew CPacket());
+						p->rtStart = rtStart;
+						p->rtStop  = rtStart + SamplesToTime(out_samples, m_pWaveFormatExOutput);
+						p->SetData(buff, out_samples * m_output_params.channels * get_bytes_per_sample(m_output_params.sf));
 
-					rtStart = p->rtStop;
+						rtStart = p->rtStop;
 
-					if (m_requestedDynamicRate.load() != 0.0) {
-						ProcessDynamicAudio(p);
-						rtStart = m_rtDynamicInputNext;
-					} else if (m_dRate != 1.0) {
-						HRESULT hr = SetupAudioFilter(m_dRate);
-
-						if (SUCCEEDED(hr)) {
-							hr = m_AudioFilter.Push(p);
-							if (SUCCEEDED(hr)) {
-								while (SUCCEEDED(m_AudioFilter.Pull(p))) {
-									PushToQueue(p);
+						if (dynamicStarted) {
+							if (!m_dynamicFallbackPending.load()) {
+								const HRESULT rateHr = ProcessDynamicAudio(p);
+								if (FAILED(rateHr)) {
+									DLog(L"CMpcAudioRenderer::WaitFinish() - tempo tail failed (0x%08x)", rateHr);
 								}
 							}
+							rtStart = m_rtDynamicInputNext;
+						} else if (m_dRate != 1.0) {
+							HRESULT hr = SetupAudioFilter(m_dRate);
+
+							if (SUCCEEDED(hr)) {
+								hr = m_AudioFilter.Push(p);
+								if (SUCCEEDED(hr)) {
+									while (SUCCEEDED(m_AudioFilter.Pull(p))) {
+										PushToQueue(p);
+									}
+								}
+							}
+						} else {
+							PushToQueue(p);
 						}
-					} else {
-						PushToQueue(p);
 					}
+
+					delete [] buff;
+
+					if (!out_samples) {
+						break;
+					}
+
+					out_samples = m_Resampler.CalcOutSamples(0);
 				}
-
-				delete [] buff;
-
-				if (!out_samples) {
-					break;
-				}
-
-				out_samples = m_Resampler.CalcOutSamples(0);
 			}
 		}
-	}
 
-	if (!m_bIsBitstream && m_requestedDynamicRate.load() != 0.0) {
-		DrainDynamicTempo();
-	} else if (!m_bIsBitstream && m_dRate != 1.0) {
-		HRESULT hr = SetupAudioFilter(m_dRate);
+		if (!m_bIsBitstream && dynamicStarted) {
+			if (!m_dynamicFallbackPending.load()) {
+				const HRESULT rateHr = DrainDynamicTempo();
+				DLogIf(FAILED(rateHr), L"CMpcAudioRenderer::WaitFinish() - drain failed (0x%08x)", rateHr);
+			}
+		} else if (!m_bIsBitstream && m_dRate != 1.0) {
+			HRESULT hr = SetupAudioFilter(m_dRate);
 
-		if (SUCCEEDED(hr)) {
-			m_AudioFilter.PushEnd();
-			std::unique_ptr<CPacket> p;
-			while (SUCCEEDED(m_AudioFilter.Pull(p))) {
-				PushToQueue(p);
+			if (SUCCEEDED(hr)) {
+				m_AudioFilter.PushEnd();
+				std::unique_ptr<CPacket> p;
+				while (SUCCEEDED(m_AudioFilter.Pull(p))) {
+					PushToQueue(p);
+				}
 			}
 		}
 	}

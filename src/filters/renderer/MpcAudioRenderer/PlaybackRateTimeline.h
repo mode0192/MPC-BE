@@ -4,10 +4,11 @@
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <new>
 #include <vector>
 
-// Maps physical output time to the original graph stream time. Both domains
-// use DirectShow's 100 ns units. The caller serializes access to the timeline.
+// Maps physical output time to graph stream time, in 100 ns units.
+// The caller serializes access and discards history after it is presented.
 class PlaybackRateTimeline
 {
 public:
@@ -29,7 +30,8 @@ private:
 public:
     void Reset()
     {
-        m_segments.assign(1, {0, 0, 1.0});
+        m_segments.resize(1);
+        m_segments.front() = {0, 0, 1.0};
     }
 
     Time ToMedia(Time physical) const
@@ -48,33 +50,56 @@ public:
         return s.physical + Scale(media - s.media, 1.0 / s.rate);
     }
 
-    // Schedule a continuous change at an output boundary, replacing any
-    // future (not yet audible) corrections. Small tempo-filter rounding
-    // errors are removed gradually rather than jumping the reference clock.
+    // Only prune history which can no longer be used by pending samples.
+    // Keep the segment covering the cutoff so the remaining map is unchanged.
+    void PruneBefore(Time physical)
+    {
+        const auto it = std::upper_bound(m_segments.begin(), m_segments.end(), physical,
+            [](Time t, const Segment& s) { return t < s.physical; });
+        if (it != m_segments.begin()) {
+            m_segments.erase(m_segments.begin(), std::prev(it));
+        }
+    }
+
+    std::size_t SegmentCount() const { return m_segments.size(); }
+
+    // Replace future corrections without changing already presented time.
+    // Correct the full accumulated tempo error continuously, not just the
+    // portion that fits in a fixed one-second correction window.
     bool Schedule(Time physical, Time media, double rate)
     {
-        if (physical < 0 || !std::isfinite(rate) || rate < 0.25 || rate > 4.0) {
+        if (physical < 0 || physical < m_segments.front().physical
+                || !std::isfinite(rate) || rate < 0.25 || rate > 4.0) {
             return false;
         }
         const auto current = ToMedia(physical);
+        const auto error = static_cast<double>(media) - static_cast<double>(current);
+        constexpr Time second = 10000000;
+        const double maxCorrection = rate * 0.02;
+        const double secondsNeeded = std::abs(error) / maxCorrection / second;
+        // A very large timestamp discontinuity needs a normal graph restart,
+        // not a long, potentially visible clock correction.
+        if (secondsNeeded > 60.0) {
+            return false;
+        }
+        const Time window = std::max(second, static_cast<Time>(std::ceil(std::abs(error) / maxCorrection)));
         const auto first = std::lower_bound(m_segments.begin(), m_segments.end(), physical,
             [](const Segment& s, Time t) { return s.physical < t; });
-        m_segments.erase(first, m_segments.end());
-        if (m_segments.empty() && physical > 0) {
-            m_segments.push_back({0, 0, 1.0});
+        const auto index = static_cast<std::size_t>(first - m_segments.begin());
+        // Reserve before erasing: allocation failure must leave the map intact.
+        try {
+            m_segments.reserve(index + 2);
+        } catch (const std::bad_alloc&) {
+            return false;
         }
-
-        constexpr Time correctionWindow = 10000000; // 1 second
-        const auto error = media - current;
-        const double correction = std::clamp(static_cast<double>(error) / correctionWindow,
-            -rate * 0.02, rate * 0.02);
-        if (std::abs(error) <= 10000 || correction == 0.0) { // <= 1 ms
+        m_segments.erase(m_segments.begin() + index, m_segments.end());
+        if (std::abs(error) <= 10000) {
             m_segments.push_back({physical, current, rate});
         } else {
-            const double adjusted = rate + correction;
+            const double adjusted = rate + error / window;
             m_segments.push_back({physical, current, adjusted});
-            m_segments.push_back({physical + correctionWindow,
-                current + Scale(correctionWindow, adjusted), rate});
+            m_segments.push_back({physical + window,
+                current + Scale(window, adjusted), rate});
         }
         return true;
     }

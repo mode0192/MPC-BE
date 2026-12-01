@@ -184,6 +184,10 @@ HRESULT CAudioFilter::Initialize(
 
 	Flush();
 
+	if (!m_pInputFrame || !m_pOutputFrame) {
+		return E_OUTOFMEMORY;
+	}
+
 	if (!in_layout || in_samplerate <= 0|| !out_layout || out_samplerate <= 0) {
 		return E_INVALIDARG;
 	}
@@ -226,7 +230,15 @@ HRESULT CAudioFilter::Initialize(
 
 		for (const auto&[flt_name, flt_args] : filters) {
 			const AVFilter* filter = avfilter_get_by_name(flt_name);
+			if (!filter) {
+				ret = AVERROR_FILTER_NOT_FOUND;
+				break;
+			}
 			AVFilterContext* filter_ctx = avfilter_graph_alloc_filter(m_pFilterGraph, filter, flt_name);
+			if (!filter_ctx) {
+				ret = AVERROR(ENOMEM);
+				break;
+			}
 			ret = avfilter_init_str(filter_ctx, flt_args);
 			if (ret < 0) {
 				break;
@@ -275,7 +287,11 @@ HRESULT CAudioFilter::Push(const REFERENCE_TIME time_start, BYTE* pData, const s
 	}
 	ASSERT(av_sample_fmt_is_planar(m_inAvSampleFmt) == 0);
 
-	const int nSamples = size / (m_inChannels * get_bytes_per_sample(m_inSampleFmt));
+	const auto frameBytes = m_inChannels * get_bytes_per_sample(m_inSampleFmt);
+	if (!pData || !frameBytes || !size || size % frameBytes || size / frameBytes > INT_MAX) {
+		return E_INVALIDARG;
+	}
+	const int nSamples = static_cast<int>(size / frameBytes);
 	if (m_pInputFrame->nb_samples != nSamples) {
 		av_frame_unref(m_pInputFrame);
 
@@ -290,6 +306,9 @@ HRESULT CAudioFilter::Push(const REFERENCE_TIME time_start, BYTE* pData, const s
 		if (ret < 0) {
 			return E_OUTOFMEMORY;
 		}
+	} else if (av_frame_make_writable(m_pInputFrame) < 0) {
+		// A filter may still own a reference to the previous frame's buffer.
+		return E_OUTOFMEMORY;
 	}
 
 	m_pInputFrame->pts = av_rescale(time_start, m_time_base.den, m_time_base.num * UNITS);
@@ -307,11 +326,13 @@ HRESULT CAudioFilter::Push(const REFERENCE_TIME time_start, BYTE* pData, const s
 	return ret < 0 ? E_FAIL : S_OK;
 }
 
-void CAudioFilter::PushEnd()
+HRESULT CAudioFilter::PushEnd()
 {
-	if (m_pFilterBufferSink) {
-		int ret = av_buffersrc_add_frame(m_pFilterBufferSrc, nullptr);
+	if (!m_pFilterBufferSrc) {
+		return E_ABORT;
 	}
+	const int ret = av_buffersrc_add_frame(m_pFilterBufferSrc, nullptr);
+	return ret >= 0 || ret == AVERROR_EOF ? S_OK : E_FAIL;
 }
 
 HRESULT CAudioFilter::Pull(std::unique_ptr<CPacket>& p)
@@ -347,7 +368,7 @@ HRESULT CAudioFilter::Pull(std::unique_ptr<CPacket>& p)
 	return
 		ret >= 0 ? S_OK :
 		ret == AVERROR(EAGAIN) ? E_PENDING :
-		E_FAIL;
+		ret == AVERROR_EOF ? EndOfStream() : E_FAIL;
 }
 
 HRESULT CAudioFilter::Pull(REFERENCE_TIME& time_start, CSimpleBuffer<float>& simpleBuffer, unsigned& allsamples)
@@ -377,7 +398,9 @@ void CAudioFilter::Flush()
 {
 	CAutoLock cAutoLock(&m_csFilter);
 
-	av_frame_unref(m_pInputFrame);
+	if (m_pInputFrame) {
+		av_frame_unref(m_pInputFrame);
+	}
 
 	avfilter_graph_free(&m_pFilterGraph);
 	m_pFilterBufferSrc  = nullptr;

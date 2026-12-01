@@ -115,6 +115,9 @@ REFERENCE_TIME CAudioSyncClock::GetPrivateTime()
 {
 	CAutoLock lock(this);
 	const auto physical = GetPhysicalTime();
+	if (!SupportsDynamicRate()) {
+		return physical;
+	}
 	return m_rateTimelineRunning
 		? m_graphOrigin + m_rateTimeline.ToMedia(physical - m_physicalOrigin)
 		: physical + m_referenceOffset;
@@ -123,6 +126,10 @@ REFERENCE_TIME CAudioSyncClock::GetPrivateTime()
 REFERENCE_TIME CAudioSyncClock::ResumeRateTimeline(REFERENCE_TIME graphStart)
 {
 	CAutoLock lock(this);
+	if (!SupportsDynamicRate()) {
+		m_graphOrigin = graphStart;
+		return graphStart;
+	}
 	const auto physicalNow = GetPhysicalTime();
 	const auto graphNow = m_rateTimelineRunning
 		? m_graphOrigin + m_rateTimeline.ToMedia(physicalNow - m_physicalOrigin)
@@ -149,6 +156,9 @@ void CAudioSyncClock::PauseRateTimeline()
 REFERENCE_TIME CAudioSyncClock::ResetRateTimeline()
 {
 	CAutoLock lock(this);
+	if (!SupportsDynamicRate()) {
+		return m_graphOrigin;
+	}
 	const bool running = m_rateTimelineRunning;
 	const auto graphOrigin = m_graphOrigin;
 	PauseRateTimeline();
@@ -168,6 +178,9 @@ bool CAudioSyncClock::SchedulePlaybackRate(REFERENCE_TIME physical, REFERENCE_TI
 	}
 	const bool ok = m_rateTimeline.Schedule(physical, media, rate);
 	if (ok) {
+		// Pending audio and video only need the recent mapping. Retain a
+		// generous history and discard it on a real seek/new segment.
+		m_rateTimeline.PruneBefore(now - 60LL * UNITS);
 		TriggerThread();
 	}
 	return ok;
@@ -218,6 +231,9 @@ void CAudioSyncClock::Slave(IAudioClock* pAudioClock, const REFERENCE_TIME audio
 	m_audioOffset = 0;
 	m_audioStartPosition = 0;
 	m_pAudioClock->GetPosition(&m_audioStartPosition, nullptr);
+	if (SupportsDynamicRate()) {
+		TriggerThread();
+	}
 }
 
 void CAudioSyncClock::UnSlave()
@@ -227,6 +243,15 @@ void CAudioSyncClock::UnSlave()
 	CAutoLock lock(this);
 
 	m_pAudioClock = nullptr;
+	if (SupportsDynamicRate()) {
+		TriggerThread();
+	}
+}
+
+bool CAudioSyncClock::IsSlave()
+{
+	CAutoLock lock(this);
+	return m_pAudioClock != nullptr;
 }
 
 void CAudioSyncClock::OffsetAudioClock(const REFERENCE_TIME offsetTime)
@@ -234,6 +259,9 @@ void CAudioSyncClock::OffsetAudioClock(const REFERENCE_TIME offsetTime)
 	CAutoLock lock(this);
 
 	m_audioOffset += offsetTime;
+	if (SupportsDynamicRate()) {
+		TriggerThread();
+	}
 }
 
 HRESULT CAudioSyncClock::GetAudioClockTime(REFERENCE_TIME* pAudioTime, REFERENCE_TIME* pCounterTime)
@@ -246,7 +274,7 @@ HRESULT CAudioSyncClock::GetAudioClockTime(REFERENCE_TIME* pAudioTime, REFERENCE
 		UINT64 audioFrequency, audioPosition, audioTime;
 		if (SUCCEEDED(m_pAudioClock->GetFrequency(&audioFrequency))
 				&& SUCCEEDED(m_pAudioClock->GetPosition(&audioPosition, &audioTime))
-				&& audioPosition > m_audioStartPosition) {
+				&& audioFrequency != 0 && audioPosition > m_audioStartPosition) {
 			const LONGLONG counterTime = GetPerfCounter();
 			const LONGLONG clockTime   = llMulDiv(audioPosition - m_audioStartPosition, UNITS, audioFrequency, 0)
 										 + m_audioStart + m_audioOffset + counterTime - audioTime;

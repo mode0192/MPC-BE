@@ -45,7 +45,7 @@ public:
 
 	void Slave(IAudioClock* pAudioClock, const REFERENCE_TIME audioStart);
 	void UnSlave();
-	const bool IsSlave() const { return m_pAudioClock != nullptr; }
+	bool IsSlave();
 	void OffsetAudioClock(const REFERENCE_TIME offsetTime);
 
 private:

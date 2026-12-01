@@ -79,7 +79,10 @@ public IUnknown {
 };
 
 // Optional no-flush rate control. Kept separate from the existing settings ABI.
-interface __declspec(uuid("AE84B08A-8D17-4B24-901D-4D4F5D97DCE2"))
+// A new IID distinguishes this contract from the initial experimental interface.
+constexpr long EC_MPC_AUDIO_RATE_FALLBACK = EC_USER + 0x4D50;
+interface __declspec(uuid("E3CF154A-7DB8-4FD2-A5A3-8E88648A6B37"))
 IMpcAudioRendererRateControl : public IUnknown {
 	STDMETHOD(SetDynamicRate(double rate)) PURE;
+	STDMETHOD(NeedsRateFallback(BOOL* needed)) PURE;
 };
